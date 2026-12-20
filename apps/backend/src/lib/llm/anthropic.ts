@@ -1,9 +1,17 @@
 import {
+  type EmbedTextResult,
   type GenerateTextOptions,
   type GenerateTextResult,
+  type LlmProviderAdapter,
   LlmNotConfiguredError,
   LlmProviderError,
 } from './types.js';
+
+/** Claude model used when a caller asks for a non-Claude model (e.g. an
+ * agent configured with gpt-4o-mini) and Anthropic is the only LLM
+ * provider configured. */
+export const DEFAULT_ANTHROPIC_FALLBACK_MODEL =
+  process.env.ANTHROPIC_FALLBACK_MODEL ?? 'claude-haiku-4-5-20251001';
 
 /** Minimal Anthropic Messages API client used for generated call summaries. */
 export class AnthropicTextProvider {
@@ -70,5 +78,29 @@ export class AnthropicTextProvider {
 
     if (!text) throw new LlmProviderError('Anthropic returned an empty message.');
     return { text, model: payload.model ?? options.model };
+  }
+}
+
+/** Adapts AnthropicTextProvider to the general LlmProviderAdapter, so
+ * features written against getLlmProvider() (agent preview, agent
+ * improvement suggestions) work on an Anthropic key alone. Model names
+ * that aren't Claude models are mapped to DEFAULT_ANTHROPIC_FALLBACK_MODEL.
+ * Embeddings are not offered here: knowledge-base embeddings use Voyage
+ * (getEmbeddingProvider()), never this adapter. */
+export class AnthropicLlmAdapter implements LlmProviderAdapter {
+  readonly name = 'anthropic';
+  constructor(private readonly inner: AnthropicTextProvider = new AnthropicTextProvider()) {}
+
+  get isConfigured(): boolean {
+    return this.inner.isConfigured;
+  }
+
+  generateText(options: GenerateTextOptions): Promise<GenerateTextResult> {
+    const model = options.model?.startsWith('claude-') ? options.model : DEFAULT_ANTHROPIC_FALLBACK_MODEL;
+    return this.inner.generateText({ ...options, model });
+  }
+
+  async embedText(): Promise<EmbedTextResult> {
+    throw new LlmNotConfiguredError('The Anthropic provider does not offer embeddings; configure VOYAGE_API_KEY.');
   }
 }

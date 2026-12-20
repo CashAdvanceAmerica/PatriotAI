@@ -1,4 +1,5 @@
 import { OpenAIProvider } from './openai.js';
+import { AnthropicLlmAdapter } from './anthropic.js';
 import { VoyageEmbeddingProvider } from './voyage.js';
 import type { LlmProviderAdapter } from './types.js';
 
@@ -15,7 +16,12 @@ let cachedProvider: LlmProviderAdapter | null = null;
  */
 export function getLlmProvider(): LlmProviderAdapter {
   if (!cachedProvider) {
-    cachedProvider = new OpenAIProvider();
+    // OpenAI when its key is set; otherwise Anthropic, so a deployment
+    // with only ANTHROPIC_API_KEY still gets agent preview and agent
+    // improvement suggestions.
+    const openai = new OpenAIProvider();
+    const anthropic = new AnthropicLlmAdapter();
+    cachedProvider = openai.isConfigured || !anthropic.isConfigured ? openai : anthropic;
   }
   return cachedProvider;
 }
