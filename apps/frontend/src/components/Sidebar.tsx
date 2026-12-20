@@ -25,15 +25,15 @@ export function Sidebar(): JSX.Element {
   const roleLabel = me?.roles[0]?.name.replace(/_/g, ' ') ?? '';
 
   return (
-    <aside className="flex h-full w-64 flex-shrink-0 flex-col border-r border-ink-200 bg-white">
-      <div className="flex items-center gap-2 border-b border-ink-200 px-5 py-5">
-        <div className="flex h-8 w-8 items-center justify-center rounded-md bg-ink-900">
-          <span className="text-sm font-bold text-gold-500">SC</span>
-        </div>
-        <span className="text-base font-semibold tracking-tight text-ink-900">PatriotAI</span>
+    <aside className="flex h-full w-64 flex-shrink-0 flex-col border-r border-white/10 bg-gradient-to-b from-navy-900 to-navy-950 text-white">
+      <div className="flex items-center gap-2.5 border-b border-white/10 px-5 py-5">
+        <img src="/logo-icon.svg" alt="" width={36} height={30} className="h-[30px] w-9" />
+        <span className="text-base font-semibold tracking-tight text-white">
+          Patriot<span className="text-gold-500">AI</span>
+        </span>
       </div>
 
-      <nav className="flex-1 overflow-y-auto px-3 py-4">
+      <nav className="scroll-fast flex-1 overflow-y-auto px-3 py-4">
         <ul className="space-y-1">
           {NAV_ITEMS.map((item) => (
             <li key={item.id}>
@@ -41,10 +41,10 @@ export function Sidebar(): JSX.Element {
                 to={item.path}
                 className={({ isActive }) =>
                   clsx(
-                    'flex items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors',
+                    'flex select-none items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors duration-100 active:scale-[0.98]',
                     isActive
-                      ? 'bg-gold-500 font-semibold text-ink-900'
-                      : 'text-ink-600 hover:bg-ink-100 hover:text-ink-900',
+                      ? 'bg-gold-500 font-semibold text-navy-900 shadow-sm'
+                      : 'text-ink-300 hover:bg-white/10 hover:text-white',
                   )
                 }
               >
@@ -56,22 +56,22 @@ export function Sidebar(): JSX.Element {
         </ul>
       </nav>
 
-      <div className="relative border-t border-ink-200 p-3" ref={menuRef}>
+      <div className="relative border-t border-white/10 p-3" ref={menuRef}>
         <button
           type="button"
           onClick={() => setMenuOpen((v) => !v)}
-          className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left hover:bg-ink-100"
+          className="flex w-full items-center gap-3 rounded-md px-2 py-2 text-left transition-colors duration-100 hover:bg-white/10"
         >
-          <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-ink-800 text-sm font-semibold text-white">
+          <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-gold-500 text-sm font-semibold text-navy-900">
             {initial}
           </div>
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-semibold text-ink-900">
+            <p className="truncate text-sm font-semibold text-white">
               {me?.user.full_name || me?.user.email || 'Loading...'}
             </p>
-            <p className="truncate text-xs capitalize text-ink-500">{roleLabel.toLowerCase()}</p>
+            <p className="truncate text-xs capitalize text-ink-300">{roleLabel.toLowerCase()}</p>
           </div>
-          <ChevronDown className="h-4 w-4 flex-shrink-0 text-ink-400" />
+          <ChevronDown className="h-4 w-4 flex-shrink-0 text-ink-300" />
         </button>
 
         {menuOpen && (

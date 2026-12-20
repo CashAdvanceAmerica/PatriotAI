@@ -10,15 +10,15 @@ export function AuthLayout({
   children: ReactNode;
 }): JSX.Element {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-ink-50 px-4 py-12">
+    <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-navy-900 to-navy-950 px-4 py-12">
       <div className="w-full max-w-md">
         <div className="mb-8 flex items-center justify-center gap-2">
-          <div className="flex h-9 w-9 items-center justify-center rounded-md bg-ink-900">
-            <span className="text-sm font-bold text-gold-500">SC</span>
-          </div>
-          <span className="text-lg font-semibold tracking-tight text-ink-900">PatriotAI</span>
+          <img src="/logo-icon.svg" alt="" width={48} height={40} className="h-10 w-12" />
+          <span className="text-xl font-semibold tracking-tight text-white">
+            Patriot<span className="text-gold-500">AI</span>
+          </span>
         </div>
-        <div className="rounded-lg border border-ink-200 bg-white p-8 shadow-sm">
+        <div className="rounded-lg border-t-4 border-gold-500 bg-white p-8 shadow-xl">
           <h1 className="text-xl font-semibold text-ink-900">{title}</h1>
           {subtitle && <p className="mt-1 text-sm text-ink-500">{subtitle}</p>}
           <div className="mt-6">{children}</div>

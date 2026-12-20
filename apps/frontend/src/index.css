@@ -11,4 +11,51 @@
   body {
     @apply bg-ink-50 text-ink-800 antialiased;
   }
+  /* Instant taps: no 300ms double-tap-zoom wait on touch devices, no grey
+     flash on tap. */
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+  a,
+  button,
+  [role='button'],
+  input,
+  select,
+  label,
+  summary {
+    touch-action: manipulation;
+  }
+  /* Every button, not only the shared <Button>, visibly reacts the instant
+     it is pressed. */
+  button:not(:disabled) {
+    transition-property: color, background-color, border-color, transform;
+    transition-duration: 100ms;
+  }
+  button:not(:disabled):active {
+    transform: scale(0.97);
+  }
+  ::selection {
+    background: rgba(217, 181, 109, 0.35);
+  }
+  :focus-visible {
+    outline: 2px solid #d9b56d;
+    outline-offset: 2px;
+  }
+}
+
+@layer utilities {
+  /* Main scroll area: momentum scrolling, no scroll chaining into the page,
+     stable width (no layout jump when a scrollbar appears), and its own
+     compositor layer so scrolling never waits on repaints. */
+  .scroll-fast {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+    scrollbar-gutter: stable;
+  }
+  /* Large off-screen sections are skipped by the browser until scrolled
+     near, so long pages scroll and render faster. */
+  .defer-render {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 600px;
+  }
 }

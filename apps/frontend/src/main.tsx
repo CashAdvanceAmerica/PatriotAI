@@ -18,6 +18,11 @@ const queryClient = new QueryClient({
     queries: {
       retry: 1,
       refetchOnWindowFocus: false,
+      // Reuse data fetched in the last 30s when moving between pages, so a
+      // revisited page renders instantly instead of re-fetching first.
+      // Polling (refetchInterval) and post-mutation invalidation still
+      // refresh as before.
+      staleTime: 30_000,
     },
   },
 });

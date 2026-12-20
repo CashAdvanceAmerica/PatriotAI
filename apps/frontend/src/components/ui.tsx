@@ -9,11 +9,11 @@ export const Button = forwardRef<
     <button
       ref={ref}
       className={clsx(
-        'inline-flex items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50',
-        variant === 'primary' && 'bg-ink-900 text-white hover:bg-ink-800',
-        variant === 'secondary' && 'border border-ink-300 bg-white text-ink-800 hover:bg-ink-50',
-        variant === 'danger' && 'bg-red-600 text-white hover:bg-red-700',
-        variant === 'ghost' && 'text-ink-600 hover:bg-ink-100',
+        'inline-flex select-none items-center justify-center gap-2 rounded-md px-4 py-2 text-sm font-semibold transition duration-100 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50 disabled:active:scale-100',
+        variant === 'primary' && 'bg-navy-900 text-white shadow-sm hover:bg-royal-700 active:bg-navy-950',
+        variant === 'secondary' && 'border border-ink-300 bg-white text-ink-800 hover:border-ink-400 hover:bg-ink-50 active:bg-ink-100',
+        variant === 'danger' && 'bg-red-600 text-white shadow-sm hover:bg-red-700 active:bg-red-800',
+        variant === 'ghost' && 'text-ink-600 hover:bg-ink-100 active:bg-ink-200',
         className,
       )}
       {...props}
@@ -27,7 +27,7 @@ export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputE
       <input
         ref={ref}
         className={clsx(
-          'w-full rounded-md border border-ink-300 bg-white px-3 py-2 text-sm text-ink-900 placeholder:text-ink-400 focus:border-ink-500 focus:outline-none focus:ring-1 focus:ring-ink-500',
+          'w-full rounded-md border border-ink-300 bg-white px-3 py-2 text-sm text-ink-900 placeholder:text-ink-400 focus:border-royal-500 focus:outline-none focus:ring-1 focus:ring-royal-500',
           className,
         )}
         {...props}

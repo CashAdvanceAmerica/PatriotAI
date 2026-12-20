@@ -18,7 +18,7 @@ export function AppShell(): JSX.Element {
     <LiveMonitorSocketProvider>
       <div className="flex h-screen w-full overflow-hidden bg-ink-50">
         <Sidebar />
-        <main className="flex-1 overflow-y-auto">
+        <main className="scroll-fast flex-1 overflow-y-auto">
           <div className="mx-auto max-w-6xl px-8 py-8">
             {/* Page-level boundary: a page whose code is still downloading
                 only shows a small spinner in the content area - the
