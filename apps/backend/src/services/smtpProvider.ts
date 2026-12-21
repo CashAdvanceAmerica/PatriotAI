@@ -12,6 +12,7 @@
  */
 import nodemailer, { type Transporter } from 'nodemailer';
 import { decryptCredentials, type EncryptedEnvelope } from '../lib/crypto/credentials.js';
+import { brandedTextFooter, renderBrandedEmail } from './emailLayout.js';
 
 export class SmtpNotConfiguredError extends Error {
   constructor(message = 'SMTP is not configured for this organization. Add settings under Settings > SMTP.') {
@@ -118,8 +119,13 @@ export async function sendTestEmail(settings: SmtpSettingsRow, recipient: string
     {
       to: recipient,
       subject: 'PatriotAI SMTP test email',
-      html: '<p>This is a test email from PatriotAI to confirm your SMTP settings are working.</p>',
-      text: 'This is a test email from PatriotAI to confirm your SMTP settings are working.',
+      html: renderBrandedEmail({
+        title: 'PatriotAI SMTP test email',
+        bodyHtml:
+          '<p style="margin:0 0 16px 0;">This is a test email from PatriotAI to confirm your SMTP settings are working.</p>' +
+          '<p style="margin:0;">If you can read this, your email campaigns and follow-up emails will go out with this same header and footer.</p>',
+      }),
+      text: `This is a test email from PatriotAI to confirm your SMTP settings are working.\n\n${brandedTextFooter()}`,
     },
     encryptionKey,
   );

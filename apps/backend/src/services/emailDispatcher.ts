@@ -25,6 +25,7 @@ import { sendEmail, type SmtpSettingsRow } from './smtpProvider.js';
 import { renderTemplate } from '../lib/promptVariables.js';
 import { isEmailSuppressed } from '../lib/emailSuppression.js';
 import { SmtpNotConfiguredError } from './smtpProvider.js';
+import { brandCampaignEmail } from './emailLayout.js';
 
 type Supabase = ReturnType<typeof getSupabaseAdmin>;
 
@@ -175,7 +176,10 @@ export async function processEmailCampaign(campaign: Record<string, any>): Promi
     if (!claimed) continue; // lost a race - never double-send
 
     try {
-      await sendEmail(smtpSettings as SmtpSettingsRow, { to: row.recipient_email, subject: row.rendered_subject, html: row.rendered_html });
+      // Branded at send time, so the stored rendered_html stays exactly
+      // what the campaign author wrote.
+      const branded = brandCampaignEmail({ subject: row.rendered_subject, html: row.rendered_html });
+      await sendEmail(smtpSettings as SmtpSettingsRow, { to: row.recipient_email, subject: row.rendered_subject, html: branded.html, text: branded.text });
       await supabase.from('email_messages').update({ status: 'sent', sent_at: new Date().toISOString() }).eq('id', row.id);
       sent += 1;
       recordSend(campaign.id);
