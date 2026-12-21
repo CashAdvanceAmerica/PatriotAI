@@ -56,14 +56,15 @@ const call = { id: 'call-1', organization_id: ORG, lead_id: 'lead-1' };
 
 describe('renderApplyEmail', () => {
   it('includes the apply link, the greeting and a plain-text version', () => {
-    const { html, text } = renderApplyEmail({ firstName: 'Sam', applyUrl: 'https://www.patriotfinance.site/apply', websiteUrl: 'https://www.patriotfinance.site' });
+    const { html, text } = renderApplyEmail({ firstName: 'Sam', applyUrl: 'https://www.patriotfinance.site/apply', websiteUrl: 'https://www.patriotfinance.site', logoUrl: 'https://patriotai.patriotfinance.site/email/patriot-finance-logo.png' });
+    expect(html).toContain('src="https://patriotai.patriotfinance.site/email/patriot-finance-logo.png"');
     expect(html).toContain('href="https://www.patriotfinance.site/apply"');
     expect(html).toContain('Hi Sam,');
     expect(text).toContain('https://www.patriotfinance.site/apply');
   });
 
   it('escapes the lead name', () => {
-    const { html } = renderApplyEmail({ firstName: '<b>x</b>', applyUrl: 'https://a', websiteUrl: 'https://b' });
+    const { html } = renderApplyEmail({ firstName: '<b>x</b>', applyUrl: 'https://a', websiteUrl: 'https://b', logoUrl: 'https://c/logo.png' });
     expect(html).not.toContain('<b>x</b>');
     expect(html).toContain('&lt;b&gt;x&lt;/b&gt;');
   });

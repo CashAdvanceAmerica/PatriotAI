@@ -28,6 +28,9 @@ export function applyEmailConfig() {
     fromName: process.env.APPLY_EMAIL_FROM_NAME || 'Patriot Finance',
     subject: process.env.APPLY_EMAIL_SUBJECT || 'Your next step with Patriot Finance: apply online',
     websiteUrl: process.env.APPLY_EMAIL_WEBSITE_URL || 'https://www.patriotfinance.site',
+    // PNG (email clients don't show SVG/WebP), served by the PatriotAI
+    // frontend from apps/frontend/public/email/.
+    logoUrl: process.env.APPLY_EMAIL_LOGO_URL || 'https://patriotai.patriotfinance.site/email/patriot-finance-logo.png',
   };
 }
 
@@ -42,7 +45,7 @@ function escapeHtml(value: string): string {
 
 /** Builds the branded apply email. Table-based layout with inline styles so
  * it renders the same in Gmail, Outlook and Apple Mail. */
-export function renderApplyEmail(input: { firstName?: string | null; applyUrl: string; websiteUrl: string }): {
+export function renderApplyEmail(input: { firstName?: string | null; applyUrl: string; websiteUrl: string; logoUrl: string }): {
   html: string;
   text: string;
 } {
@@ -51,6 +54,7 @@ export function renderApplyEmail(input: { firstName?: string | null; applyUrl: s
   const greetingText = name ? `Hi ${name},` : 'Hello,';
   const url = escapeHtml(input.applyUrl);
   const site = escapeHtml(input.websiteUrl);
+  const logo = escapeHtml(input.logoUrl);
   const siteLabel = escapeHtml(input.websiteUrl.replace(/^https?:\/\//, '').replace(/\/$/, ''));
 
   const html = `<!DOCTYPE html>
@@ -67,8 +71,10 @@ export function renderApplyEmail(input: { firstName?: string | null; applyUrl: s
     <td align="center" style="padding:32px 16px;">
       <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;background-color:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e9edf5;">
         <tr>
-          <td style="background-color:#07152f;padding:28px 32px;border-bottom:4px solid #d9b56d;">
-            <span style="font-family:Arial,Helvetica,sans-serif;font-size:22px;font-weight:bold;color:#ffffff;letter-spacing:0.3px;">Patriot <span style="color:#d9b56d;">Finance</span></span>
+          <td align="center" bgcolor="#07152f" style="background-color:#07152f;padding:16px 24px;border-bottom:4px solid #d9b56d;">
+            <a href="${site}" target="_blank" style="text-decoration:none;">
+              <img src="${logo}" width="280" height="70" alt="Patriot Finance" style="display:block;width:280px;max-width:100%;height:auto;border:0;outline:none;font-family:Arial,Helvetica,sans-serif;font-size:22px;font-weight:bold;color:#ffffff;">
+            </a>
           </td>
         </tr>
         <tr>
@@ -199,6 +205,7 @@ export async function sendApplyLinkEmailForCall(
     firstName: lead.first_name as string | null,
     applyUrl: config.applyUrl,
     websiteUrl: config.websiteUrl,
+    logoUrl: config.logoUrl,
   });
   const settings: SmtpSettingsRow = {
     ...(smtp as SmtpSettingsRow),
