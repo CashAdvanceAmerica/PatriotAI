@@ -32,6 +32,9 @@ export class SmtpSendError extends Error {
 }
 
 export interface SmtpSettingsRow {
+  /** 'resend' = Resend HTTPS API (encrypted_password holds the API key).
+   * Missing on rows saved before the column existed, meaning SMTP. */
+  provider?: 'smtp' | 'resend' | null;
   host: string;
   port: number;
   username: string;
@@ -60,8 +63,8 @@ export function humanizeSmtpError(err: unknown): string {
   if (code === 'EAUTH' || /auth/i.test(raw)) {
     return 'The SMTP server rejected the username/password. Double-check your credentials.';
   }
-  if (code === 'ECONNECTION' || code === 'ETIMEDOUT' || /timed out|ECONNREFUSED/i.test(raw)) {
-    return 'Could not reach the SMTP server. Check the host and port.';
+  if (code === 'ECONNECTION' || code === 'ETIMEDOUT' || /timed out|timeout|ECONNREFUSED/i.test(raw)) {
+    return 'Could not reach the SMTP server. Check the host and port. If the backend runs on Railway outside the Pro plan, outbound SMTP is blocked there: choose Resend as the provider instead.';
   }
   if (code === 'ESOCKET' || /certificate|TLS|SSL/i.test(raw)) {
     return 'A TLS/SSL connection error occurred talking to the SMTP server. Check the encryption setting.';
@@ -81,6 +84,10 @@ function buildTransport(settings: SmtpSettingsRow, encryptionKey?: string): Tran
     requireTLS: settings.encryption === 'tls', // STARTTLS (typically port 587)
     ignoreTLS: settings.encryption === 'none',
     auth: { user: settings.username, pass: password },
+    // Fail in seconds rather than hang (e.g. where outbound SMTP is blocked).
+    connectionTimeout: 15_000,
+    greetingTimeout: 15_000,
+    socketTimeout: 30_000,
   });
 }
 
@@ -95,6 +102,7 @@ export function __setSmtpTransportForTests(transport: Transporter | null): void 
  * Throws SmtpSendError (humanized message) on any failure - never
  * silently "succeeds". */
 export async function sendEmail(settings: SmtpSettingsRow, input: SendEmailInput, encryptionKey?: string): Promise<{ messageId: string }> {
+  if (settings.provider === 'resend') return sendViaResend(settings, input, encryptionKey);
   const transport = transportOverride ?? buildTransport(settings, encryptionKey);
   try {
     const info = await transport.sendMail({
@@ -129,4 +137,44 @@ export async function sendTestEmail(settings: SmtpSettingsRow, recipient: string
     },
     encryptionKey,
   );
+}
+
+
+const RESEND_API_URL = 'https://api.resend.com/emails';
+
+/** Turns Resend's error response into a short, actionable message. */
+export function humanizeResendError(status: number, body: { message?: string; name?: string } | null): string {
+  const detail = body?.message ? ` ${body.message}` : '';
+  if (status === 401 || status === 403) {
+    if (/domain/i.test(detail)) return `Resend refused the sender address.${detail} Verify the domain at resend.com/domains.`;
+    return `Resend rejected the API key.${detail}`;
+  }
+  if (status === 422) return `Resend rejected the email.${detail}`;
+  if (status === 429) return 'Resend rate limit reached. Try again shortly.';
+  return `Resend error (${status}).${detail}`;
+}
+
+let fetchOverride: typeof fetch | null = null;
+/** Test-only hook to stub the Resend HTTP call. */
+export function __setResendFetchForTests(fn: typeof fetch | null): void {
+  fetchOverride = fn;
+}
+
+async function sendViaResend(settings: SmtpSettingsRow, input: SendEmailInput, encryptionKey?: string): Promise<{ messageId: string }> {
+  const { password: apiKey } = decryptCredentials<{ password: string }>(settings.encrypted_password, encryptionKey);
+  const from = settings.from_name ? `${settings.from_name.replace(/[<>"]/g, '')} <${settings.from_email}>` : settings.from_email;
+  let res: Response;
+  try {
+    res = await (fetchOverride ?? fetch)(RESEND_API_URL, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from, to: [input.to], subject: input.subject, html: input.html, ...(input.text ? { text: input.text } : {}) }),
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch (err) {
+    throw new SmtpSendError('Could not reach Resend. Try again shortly.', err);
+  }
+  const body = (await res.json().catch(() => null)) as { id?: string; message?: string; name?: string } | null;
+  if (!res.ok) throw new SmtpSendError(humanizeResendError(res.status, body));
+  return { messageId: body?.id ?? '' };
 }

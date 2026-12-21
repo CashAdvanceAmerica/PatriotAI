@@ -10,9 +10,12 @@ export type SmtpEncryption = (typeof SMTP_ENCRYPTIONS)[number];
 export const SMTP_STATUSES = ['not_configured', 'connected', 'error'] as const;
 export type SmtpStatus = (typeof SMTP_STATUSES)[number];
 
+export type EmailProvider = 'smtp' | 'resend';
+
 export interface SmtpSettings {
   id: string;
   organization_id: string;
+  provider: EmailProvider;
   host: string;
   port: number;
   username: string;

@@ -25,7 +25,7 @@ export async function smtpSettingsRoutes(app: FastifyInstance): Promise<void> {
   app.get('/', async (req) => {
     const supabase = getSupabaseAdmin();
     const orgId = req.user!.organizationId;
-    const { data, error } = await supabase.from('smtp_settings').select('id, organization_id, host, port, username, encryption, from_name, from_email, status, last_tested_at, last_error, created_at, updated_at').eq('organization_id', orgId).maybeSingle();
+    const { data, error } = await supabase.from('smtp_settings').select('id, organization_id, provider, host, port, username, encryption, from_name, from_email, status, last_tested_at, last_error, created_at, updated_at').eq('organization_id', orgId).maybeSingle();
     if (error) throw error;
     return ok(data ?? null);
   });
@@ -38,14 +38,18 @@ export async function smtpSettingsRoutes(app: FastifyInstance): Promise<void> {
     const orgId = req.user!.organizationId;
 
     const { data: existing } = await supabase.from('smtp_settings').select('*').eq('organization_id', orgId).maybeSingle();
-    if (!body.password && !existing) {
-      throw new ValidationError('A password is required when configuring SMTP for the first time.');
+    const providerChanged = existing && (existing.provider ?? 'smtp') !== body.provider;
+    if (!body.password && (!existing || providerChanged)) {
+      throw new ValidationError(
+        body.provider === 'resend' ? 'Enter your Resend API key.' : 'A password is required when configuring SMTP for the first time.',
+      );
     }
 
     const encryptedPassword = body.password ? encryptCredentials({ password: body.password }) : existing!.encrypted_password;
 
     const row = {
       organization_id: orgId,
+      provider: body.provider,
       host: body.host,
       port: body.port,
       username: body.username,
@@ -63,11 +67,11 @@ export async function smtpSettingsRoutes(app: FastifyInstance): Promise<void> {
 
     let saved: Record<string, any>;
     if (existing) {
-      const { data, error } = await supabase.from('smtp_settings').update(row).eq('id', existing.id).select('id, organization_id, host, port, username, encryption, from_name, from_email, status, last_tested_at, last_error, created_at, updated_at').single();
+      const { data, error } = await supabase.from('smtp_settings').update(row).eq('id', existing.id).select('id, organization_id, provider, host, port, username, encryption, from_name, from_email, status, last_tested_at, last_error, created_at, updated_at').single();
       if (error) throw error;
       saved = data;
     } else {
-      const { data, error } = await supabase.from('smtp_settings').insert(row).select('id, organization_id, host, port, username, encryption, from_name, from_email, status, last_tested_at, last_error, created_at, updated_at').single();
+      const { data, error } = await supabase.from('smtp_settings').insert(row).select('id, organization_id, provider, host, port, username, encryption, from_name, from_email, status, last_tested_at, last_error, created_at, updated_at').single();
       if (error) throw error;
       saved = data;
     }
@@ -78,7 +82,7 @@ export async function smtpSettingsRoutes(app: FastifyInstance): Promise<void> {
       action: AUDIT_ACTIONS.SMTP_SETTINGS_SAVED,
       entityType: 'smtp_settings',
       entityId: saved.id,
-      newValue: { host: body.host, port: body.port, username: body.username, from_email: body.from_email },
+      newValue: { provider: body.provider, host: body.host, port: body.port, username: body.username, from_email: body.from_email },
       ipAddress: req.ip,
     });
 
@@ -115,7 +119,7 @@ export async function smtpSettingsRoutes(app: FastifyInstance): Promise<void> {
         last_error: success ? null : errorMessage,
       })
       .eq('id', settings.id)
-      .select('id, organization_id, host, port, username, encryption, from_name, from_email, status, last_tested_at, last_error, created_at, updated_at')
+      .select('id, organization_id, provider, host, port, username, encryption, from_name, from_email, status, last_tested_at, last_error, created_at, updated_at')
       .single();
     if (updateError) throw updateError;
 

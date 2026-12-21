@@ -1,5 +1,5 @@
 import { hideVendorName } from '../../lib/displayText';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Lock } from 'lucide-react';
 import { CALL_ENGINE_LABELS, CALL_ENGINES, DEFAULT_CALL_ENGINE_SETTINGS_KEY, type CallEngine } from '@patriotai/shared';
 import { useAuth } from '../../hooks/useAuth';
@@ -21,6 +21,7 @@ function SmtpCard(): JSX.Element {
   const test = useTestSmtpSettings();
   const settings = settingsQuery.data;
 
+  const [provider, setProvider] = useState<'smtp' | 'resend'>('resend');
   const [host, setHost] = useState('');
   const [port, setPort] = useState(587);
   const [username, setUsername] = useState('');
@@ -32,6 +33,13 @@ function SmtpCard(): JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
+  const isResend = provider === 'resend';
+
+  // Show the saved provider once settings load (Resend for a new setup:
+  // Railway blocks outbound SMTP outside its Pro plan).
+  useEffect(() => {
+    if (settings) setProvider(settings.provider ?? 'smtp');
+  }, [settings?.id, settings?.provider]);
 
   function loadFromSettings() {
     if (!settings) return;
@@ -47,7 +55,9 @@ function SmtpCard(): JSX.Element {
     setError(null);
     setSaved(false);
     try {
+      if (isResend && !password && settings?.provider !== 'resend') throw new Error('Enter your Resend API key.');
       await save.mutateAsync({
+        provider,
         host: host || settings?.host,
         port: port || settings?.port,
         username: username || settings?.username,
@@ -59,7 +69,7 @@ function SmtpCard(): JSX.Element {
       setPassword('');
       setSaved(true);
     } catch (err) {
-      setError(err instanceof ApiClientError ? err.message : 'Could not save SMTP settings.');
+      setError(err instanceof ApiClientError || err instanceof Error ? err.message : 'Could not save email settings.');
     }
   }
 
@@ -76,17 +86,55 @@ function SmtpCard(): JSX.Element {
   return (
     <Card>
       <div className="flex items-center gap-2">
-        <h3 className="text-sm font-semibold text-ink-900">SMTP (outbound email)</h3>
+        <h3 className="text-sm font-semibold text-ink-900">Email (outbound)</h3>
         {settings && <Badge tone={settings.status === 'connected' ? 'success' : settings.status === 'error' ? 'danger' : 'neutral'}>{settings.status.replace('_', ' ')}</Badge>}
       </div>
-      <p className="mt-1 text-xs text-ink-500">Used by Messaging &gt; Email Campaigns. The password is encrypted at rest and never shown again once saved.</p>
+      <p className="mt-1 text-xs text-ink-500">
+        Used by email campaigns and the apply-link email after successful calls. The password or API key is encrypted at rest and never shown again once saved.
+      </p>
       {settings?.last_error && <p className="mt-1 text-xs text-red-600">{settings.last_error}</p>}
 
       {canManage && (
         <div className="mt-4 space-y-3">
           {error && <Alert>{error}</Alert>}
-          {saved && !error && <Alert variant="success">SMTP settings saved.</Alert>}
+          {saved && !error && <Alert variant="success">Email settings saved. Send a test email to confirm they work.</Alert>}
+          <div>
+            <Label htmlFor="smtp-provider">Provider</Label>
+            <select
+              id="smtp-provider"
+              className="w-full rounded-md border border-ink-300 bg-white px-3 py-2 text-sm text-ink-900 focus:border-ink-500 focus:outline-none focus:ring-1 focus:ring-ink-500"
+              value={provider}
+              onChange={(e) => {
+                setProvider(e.target.value as 'smtp' | 'resend');
+                setPassword('');
+              }}
+            >
+              <option value="resend">Resend (recommended)</option>
+              <option value="smtp">SMTP server</option>
+            </select>
+            {isResend ? (
+              <p className="mt-1 text-xs text-ink-500">
+                Create an API key at resend.com/api-keys and verify your sending domain (e.g. patriotfinance.site) at resend.com/domains.
+              </p>
+            ) : (
+              <p className="mt-1 text-xs text-ink-500">Note: Railway blocks outbound SMTP outside its Pro plan, so SMTP sends time out there.</p>
+            )}
+          </div>
           <div className="grid grid-cols-2 gap-3">
+            {isResend ? (
+              <div className="col-span-2">
+                <Label htmlFor="resend-api-key">Resend API key</Label>
+                <Input
+                  id="resend-api-key"
+                  type="password"
+                  autoComplete="off"
+                  placeholder={settings?.provider === 'resend' ? '•••••••• (saved, leave blank to keep)' : 're_...'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+              </div>
+            ) : (
+            <>
             <div>
               <Label htmlFor="smtp-host">Host</Label>
               <Input id="smtp-host" placeholder={settings?.host} value={host} onChange={(e) => setHost(e.target.value)} onFocus={loadFromSettings} />
@@ -117,17 +165,19 @@ function SmtpCard(): JSX.Element {
                 <option value="none">None</option>
               </select>
             </div>
+            </>
+            )}
             <div>
               <Label htmlFor="smtp-from-name">From name</Label>
               <Input id="smtp-from-name" placeholder={settings?.from_name} value={fromName} onChange={(e) => setFromName(e.target.value)} onFocus={loadFromSettings} />
             </div>
             <div>
               <Label htmlFor="smtp-from-email">From email</Label>
-              <Input id="smtp-from-email" placeholder={settings?.from_email} value={fromEmail} onChange={(e) => setFromEmail(e.target.value)} onFocus={loadFromSettings} />
+              <Input id="smtp-from-email" placeholder={settings?.from_email ?? 'noreply@patriotfinance.site'} value={fromEmail} onChange={(e) => setFromEmail(e.target.value)} onFocus={loadFromSettings} />
             </div>
           </div>
           <Button variant="secondary" disabled={save.isPending} onClick={handleSave}>
-            {save.isPending ? 'Saving...' : 'Save SMTP settings'}
+            {save.isPending ? 'Saving...' : 'Save email settings'}
           </Button>
 
           <div className="flex flex-wrap items-center gap-2 border-t border-ink-100 pt-3">
