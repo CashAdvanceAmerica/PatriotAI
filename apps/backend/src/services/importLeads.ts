@@ -32,15 +32,45 @@ export interface ParsedFile {
 
 const XLSX_EXTENSIONS = ['.xlsx', '.xlsm'];
 
+/** Header names that are always usable: a blank header becomes
+ * "Column N" and a repeated one gets " (2)", " (3)"..., so no column is
+ * lost or overwritten and nothing downstream sees an undefined name. */
+export function cleanHeaders(raw: unknown[]): string[] {
+  const seen = new Map<string, number>();
+  return raw.map((value, idx) => {
+    const base = String(value ?? '').trim() || `Column ${idx + 1}`;
+    const count = (seen.get(base.toLowerCase()) ?? 0) + 1;
+    seen.set(base.toLowerCase(), count);
+    return count === 1 ? base : `${base} (${count})`;
+  });
+}
+
 function parseCsvBuffer(buffer: Buffer): ParsedFile {
   const records: Record<string, string>[] = parseCsv(buffer, {
-    columns: (headerRow: string[]) => headerRow.map((h) => h.trim()),
+    columns: (headerRow: unknown[]) => cleanHeaders(headerRow),
     skip_empty_lines: true,
     trim: true,
     bom: true,
+    relax_column_count: true,
   });
   const headers = records.length > 0 ? Object.keys(records[0]) : [];
   return { headers, rows: records };
+}
+
+/** The text a spreadsheet cell shows: hyperlinks (e.g. emails), rich
+ * text and formulas become their visible text, not "[object Object]". */
+function cellText(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  if (value instanceof Date) return value.toISOString().slice(0, 10);
+  if (typeof value === 'object') {
+    const v = value as { text?: unknown; richText?: { text: string }[]; result?: unknown; hyperlink?: string; error?: string };
+    if (Array.isArray(v.richText)) return v.richText.map((r) => r.text).join('').trim();
+    if (v.text !== undefined) return cellText(v.text);
+    if (v.result !== undefined) return cellText(v.result);
+    if (typeof v.hyperlink === 'string') return v.hyperlink.replace(/^mailto:/i, '').trim();
+    return '';
+  }
+  return String(value).trim();
 }
 
 export async function parseFileBufferAsync(buffer: Buffer, fileName: string): Promise<ParsedFile> {
@@ -52,22 +82,27 @@ export async function parseFileBufferAsync(buffer: Buffer, fileName: string): Pr
     if (!sheet) return { headers: [], rows: [] };
 
     const rows: Record<string, string>[] = [];
-    let headers: string[] = [];
-    sheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
-      const values = (row.values as unknown[]).slice(1); // exceljs 1-indexes row.values
-      if (rowNumber === 1) {
-        headers = values.map((v) => String(v ?? '').trim());
+    let headers: string[] | null = null;
+    sheet.eachRow({ includeEmpty: false }, (row) => {
+      // exceljs 1-indexes row.values and leaves holes for empty cells, so
+      // read every column by position instead of mapping the sparse array.
+      const width = Math.max(row.cellCount, headers?.length ?? 0);
+      const values: string[] = [];
+      for (let c = 1; c <= width; c += 1) values.push(cellText(row.getCell(c).value));
+      if (!headers) {
+        // Trailing blank header cells are just the sheet's width, not columns.
+        while (values.length > 0 && !values[values.length - 1]) values.pop();
+        headers = cleanHeaders(values);
         return;
       }
+      if (values.every((v) => !v)) return;
       const record: Record<string, string> = {};
       headers.forEach((header, idx) => {
-        if (!header) return;
-        const cell = values[idx];
-        record[header] = cell === null || cell === undefined ? '' : String(cell).trim();
+        record[header] = values[idx] ?? '';
       });
       rows.push(record);
     });
-    return { headers, rows };
+    return { headers: headers ?? [], rows };
   }
   return parseCsvBuffer(buffer);
 }
@@ -87,8 +122,8 @@ const FIELD_ALIASES: Record<string, string[]> = {
   country: ['country'],
 };
 
-function normalizeHeaderKey(header: string): string {
-  return header.trim().toLowerCase().replace(/[\s_-]+/g, ' ').trim();
+function normalizeHeaderKey(header: string | null | undefined): string {
+  return (header ?? '').trim().toLowerCase().replace(/[\s_-]+/g, ' ').trim();
 }
 
 export function inferColumnMapping(
@@ -131,7 +166,7 @@ function mapRow(raw: Record<string, string>, mapping: ColumnMapping): { mapped: 
     const value = raw[header];
     if (value === undefined) continue;
     if (target === 'phone') {
-      phoneRaw = value;
+      phoneRaw = String(value);
     } else if (target.startsWith('custom:')) {
       customFields[target.slice('custom:'.length)] = value;
     } else {
