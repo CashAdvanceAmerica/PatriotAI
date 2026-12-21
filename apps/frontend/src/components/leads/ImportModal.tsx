@@ -181,7 +181,12 @@ function ReviewStep({ job }: { job: NonNullable<ReturnType<typeof useImportJob>[
   const [commitError, setCommitError] = useState<string | null>(null);
   const previewRows = useImportJobRows(job.id);
 
-  const headers = Object.keys(job.column_mapping);
+  // Every column in the file (from the rows' original data), not only the
+  // ones that were matched automatically - otherwise an unrecognised phone
+  // column could never be picked.
+  const firstRaw = previewRows.data?.[0]?.raw_data ?? {};
+  const headers = [...new Set([...Object.keys(firstRaw), ...Object.keys(job.column_mapping)])];
+  const savedHasPhone = Object.values(job.column_mapping).includes('phone');
 
   function updateHeader(header: string, target: string) {
     setMapping((prev) => {
@@ -215,12 +220,19 @@ function ReviewStep({ job }: { job: NonNullable<ReturnType<typeof useImportJob>[
         <Badge tone="danger">{job.dnc_rows} on DNC list</Badge>
       </div>
 
+      {!savedHasPhone && (
+        <Alert>Choose which column has the phone numbers (set it to "phone" below), then click "Apply mapping &amp; re-validate".</Alert>
+      )}
+
       <div>
         <p className="text-xs font-semibold uppercase tracking-wide text-ink-500">Column mapping</p>
         <div className="mt-2 grid max-h-48 grid-cols-2 gap-2 overflow-y-auto rounded-md border border-ink-200 p-3 sm:grid-cols-3">
           {headers.map((header) => (
             <label key={header} className="flex flex-col text-xs text-ink-700">
-              <span className="truncate font-medium">{header}</span>
+              <span className="truncate font-medium" title={header}>
+                {header}
+                {firstRaw[header] ? <span className="font-normal text-ink-400"> (e.g. {String(firstRaw[header]).slice(0, 24)})</span> : null}
+              </span>
               <select
                 className="mt-1 rounded border border-ink-300 bg-white px-2 py-1"
                 value={mapping[header] ?? ''}

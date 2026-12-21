@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import ExcelJS from 'exceljs';
-import { cleanHeaders, inferColumnMapping, parseFileBufferAsync } from './importLeads.js';
+import { cleanHeaders, detectPhoneColumn, inferColumnMapping, inferMappingFromValues, looksLikeHeaderRow, parseFileBufferAsync } from './importLeads.js';
 
 async function xlsx(cells: Record<string, unknown>): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
@@ -45,5 +45,37 @@ describe('lead import file parsing', () => {
 
   it('cleanHeaders never returns an empty or undefined name', () => {
     expect(cleanHeaders([undefined, null, ' ', 'Email', 'email'])).toEqual(['Column 1', 'Column 2', 'Column 3', 'Email', 'email (2)']);
+  });
+
+  it('reads a sheet with no header row as data and maps it from the values', async () => {
+    const buf = await xlsx({
+      A1: 'Paul', B1: 'Smith', C1: new Date('1978-07-18'), D1: 2025550143, F1: 'Chicago', G1: 'IL', H1: 60641,
+      A2: 'Ann', B2: 'Lee Ray', C2: new Date('1969-07-23'), D2: 2025550188, F2: 'Rialto', G2: 'CA', H2: 92376,
+    });
+    const parsed = await parseFileBufferAsync(buf, 'leads.xlsx');
+    expect(parsed.headerless).toBe(true);
+    expect(parsed.rows).toHaveLength(2);
+    expect(parsed.rows[0]['Column 1']).toBe('Paul');
+    expect(inferMappingFromValues(parsed.headers, parsed.rows)).toEqual({
+      'Column 1': 'first_name',
+      'Column 2': 'last_name',
+      'Column 4': 'phone',
+      'Column 6': 'city',
+      'Column 7': 'state',
+      'Column 8': 'zip',
+    });
+  });
+
+  it('tells header rows from data rows', () => {
+    expect(looksLikeHeaderRow(['First Name', 'Phone', 'Email'])).toBe(true);
+    expect(looksLikeHeaderRow(['Paul', 'Smith', '2025550143'])).toBe(false);
+    expect(looksLikeHeaderRow(['Paul', 'paul@example.com'])).toBe(false);
+  });
+
+  it('finds the phone column by a header word or by its values', () => {
+    expect(detectPhoneColumn(['Name', 'Customer Phone 1'], [], {})).toBe('Customer Phone 1');
+    const rows = [{ Name: 'A', Digits: '(202) 555-0143' }, { Name: 'B', Digits: '202.555.0188' }];
+    expect(detectPhoneColumn(['Name', 'Digits'], rows, {})).toBe('Digits');
+    expect(inferColumnMapping(['Mobile No.', 'Contact Number'], [])).toMatchObject({ 'Mobile No.': 'phone' });
   });
 });

@@ -28,6 +28,8 @@ import type { ColumnMapping } from '../schemas/importJobs.js';
 export interface ParsedFile {
   headers: string[];
   rows: Record<string, string>[];
+  /** True when the file had no header row (columns are "Column N"). */
+  headerless?: boolean;
 }
 
 const XLSX_EXTENSIONS = ['.xlsx', '.xlsm'];
@@ -43,18 +45,6 @@ export function cleanHeaders(raw: unknown[]): string[] {
     seen.set(base.toLowerCase(), count);
     return count === 1 ? base : `${base} (${count})`;
   });
-}
-
-function parseCsvBuffer(buffer: Buffer): ParsedFile {
-  const records: Record<string, string>[] = parseCsv(buffer, {
-    columns: (headerRow: unknown[]) => cleanHeaders(headerRow),
-    skip_empty_lines: true,
-    trim: true,
-    bom: true,
-    relax_column_count: true,
-  });
-  const headers = records.length > 0 ? Object.keys(records[0]) : [];
-  return { headers, rows: records };
 }
 
 /** The text a spreadsheet cell shows: hyperlinks (e.g. emails), rich
@@ -73,38 +63,64 @@ function cellText(value: unknown): string {
   return String(value).trim();
 }
 
+function csvMatrix(buffer: Buffer): string[][] {
+  const records: unknown[][] = parseCsv(buffer, { skip_empty_lines: true, trim: true, bom: true, relax_column_count: true });
+  return records.map((r) => r.map((v) => String(v ?? '').trim()));
+}
+
+async function xlsxMatrix(buffer: Buffer): Promise<string[][]> {
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(buffer as any);
+  const sheet = workbook.worksheets[0];
+  if (!sheet) return [];
+  const matrix: string[][] = [];
+  sheet.eachRow({ includeEmpty: false }, (row) => {
+    // exceljs leaves holes in row.values for empty cells, so read every
+    // column by position instead of mapping the sparse array.
+    const values: string[] = [];
+    for (let c = 1; c <= row.cellCount; c += 1) values.push(cellText(row.getCell(c).value));
+    matrix.push(values);
+  });
+  return matrix;
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$|^\d{1,2}[/-]\d{1,2}[/-]\d{2,4}$/;
+
+/** Whether a first row is column names rather than a lead: a header row
+ * has no phone numbers, emails, dates or plain numbers in it. */
+export function looksLikeHeaderRow(values: string[]): boolean {
+  const filled = values.filter(Boolean);
+  if (filled.length === 0) return false;
+  return !filled.some(
+    (v) => EMAIL_RE.test(v) || DATE_RE.test(v) || /^[\d\s()+.-]+$/.test(v) || (/\d{7,}/.test(v.replace(/\D/g, '')) && normalizePhoneNumber(v).valid),
+  );
+}
+
+/** Turns a grid of cells into headers + header-keyed rows. Sheets without
+ * a header row get "Column 1".."Column N" and keep their first row as data
+ * (`headerless`, so mapping can be inferred from the values instead). */
+export function matrixToParsed(matrix: string[][]): ParsedFile {
+  const nonBlank = matrix.filter((r) => r.some(Boolean));
+  if (nonBlank.length === 0) return { headers: [], rows: [] };
+  const headerless = !looksLikeHeaderRow(nonBlank[0]);
+  const dataRows = headerless ? nonBlank : nonBlank.slice(1);
+  // Width = last column that has anything in it, header or data.
+  let width = 0;
+  for (const r of [nonBlank[0], ...dataRows]) {
+    for (let i = r.length - 1; i >= width; i -= 1) if (r[i]) { width = i + 1; break; }
+  }
+  const headers = headerless
+    ? Array.from({ length: width }, (_, i) => `Column ${i + 1}`)
+    : cleanHeaders(Array.from({ length: width }, (_, i) => nonBlank[0][i] ?? ''));
+  const rows = dataRows.map((r) => Object.fromEntries(headers.map((h, i) => [h, r[i] ?? ''])));
+  return { headers, rows, headerless };
+}
+
 export async function parseFileBufferAsync(buffer: Buffer, fileName: string): Promise<ParsedFile> {
   const lower = fileName.toLowerCase();
-  if (XLSX_EXTENSIONS.some((ext) => lower.endsWith(ext))) {
-    const workbook = new ExcelJS.Workbook();
-    await workbook.xlsx.load(buffer as any);
-    const sheet = workbook.worksheets[0];
-    if (!sheet) return { headers: [], rows: [] };
-
-    const rows: Record<string, string>[] = [];
-    let headers: string[] | null = null;
-    sheet.eachRow({ includeEmpty: false }, (row) => {
-      // exceljs 1-indexes row.values and leaves holes for empty cells, so
-      // read every column by position instead of mapping the sparse array.
-      const width = Math.max(row.cellCount, headers?.length ?? 0);
-      const values: string[] = [];
-      for (let c = 1; c <= width; c += 1) values.push(cellText(row.getCell(c).value));
-      if (!headers) {
-        // Trailing blank header cells are just the sheet's width, not columns.
-        while (values.length > 0 && !values[values.length - 1]) values.pop();
-        headers = cleanHeaders(values);
-        return;
-      }
-      if (values.every((v) => !v)) return;
-      const record: Record<string, string> = {};
-      headers.forEach((header, idx) => {
-        record[header] = values[idx] ?? '';
-      });
-      rows.push(record);
-    });
-    return { headers: headers ?? [], rows };
-  }
-  return parseCsvBuffer(buffer);
+  const matrix = XLSX_EXTENSIONS.some((ext) => lower.endsWith(ext)) ? await xlsxMatrix(buffer) : csvMatrix(buffer);
+  return matrixToParsed(matrix);
 }
 
 /** Best-effort header -> lead field inference, so a user isn't forced to
@@ -113,8 +129,13 @@ export async function parseFileBufferAsync(buffer: Buffer, fileName: string): Pr
 const FIELD_ALIASES: Record<string, string[]> = {
   first_name: ['first_name', 'firstname', 'first', 'fname', 'given name'],
   last_name: ['last_name', 'lastname', 'last', 'lname', 'surname', 'family name'],
-  phone: ['phone', 'phone_number', 'phonenumber', 'mobile', 'cell', 'telephone', 'number', 'primary phone'],
-  email: ['email', 'email_address', 'e-mail', 'emailaddress'],
+  phone: [
+    'phone', 'phone_number', 'phonenumber', 'phone no', 'phone #', 'ph', 'ph no', 'tel', 'tel no',
+    'mobile', 'mobile number', 'mobile no', 'mobile phone', 'cell', 'cell phone', 'cellphone', 'cell number',
+    'telephone', 'telephone number', 'number', 'primary phone', 'contact', 'contact number', 'contact no',
+    'contact phone', 'home phone', 'work phone', 'business phone', 'whatsapp', 'whatsapp number', 'dial', 'msisdn',
+  ],
+  email: ['email', 'email_address', 'e-mail', 'emailaddress', 'mail', 'email id', 'e mail'],
   address: ['address', 'address1', 'street', 'street_address'],
   city: ['city'],
   state: ['state', 'province'],
@@ -123,7 +144,70 @@ const FIELD_ALIASES: Record<string, string[]> = {
 };
 
 function normalizeHeaderKey(header: string | null | undefined): string {
-  return (header ?? '').trim().toLowerCase().replace(/[\s_-]+/g, ' ').trim();
+  return (header ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[.:#()*]+/g, ' ')
+    .replace(/[\s_-]+/g, ' ')
+    .trim();
+}
+
+const PHONE_HEADER_WORDS = /\b(phone|mobile|cell|tel|telephone|whatsapp|contact (no|number))\b/;
+
+/**
+ * When no header names a phone column, find it another way:
+ * 1. a header containing a phone word ("Customer Phone 1", "Mobile (Primary)"),
+ * 2. otherwise the column whose values mostly look like phone numbers.
+ * Returns the header, or null if nothing fits.
+ */
+const US_STATES = new Set(
+  'AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC PR'.split(' '),
+);
+
+/**
+ * Mapping for a file with no header row, read from the values: phone,
+ * email, ZIP and state columns by their content; then, left to right, the
+ * first two plain-text columns as first and last name and the next one as
+ * city. The user can still correct any of it on the review screen.
+ */
+export function inferMappingFromValues(headers: string[], rows: Record<string, string>[]): ColumnMapping {
+  const mapping: ColumnMapping = {};
+  const sample = rows.slice(0, 200);
+  const share = (header: string, test: (v: string) => boolean): number => {
+    const values = sample.map((r) => (r[header] ?? '').trim()).filter(Boolean);
+    return values.length ? values.filter(test).length / values.length : 0;
+  };
+  const phone = detectPhoneColumn(headers, rows, mapping);
+  if (phone) mapping[phone] = 'phone';
+  for (const h of headers) {
+    if (mapping[h]) continue;
+    if (share(h, (v) => EMAIL_RE.test(v)) >= 0.6) mapping[h] = 'email';
+    else if (share(h, (v) => /^\d{5}(-\d{4})?$/.test(v)) >= 0.6) mapping[h] = 'zip';
+    else if (share(h, (v) => US_STATES.has(v.toUpperCase())) >= 0.6) mapping[h] = 'state';
+  }
+  const textTargets = ['first_name', 'last_name', 'city'];
+  for (const h of headers) {
+    if (mapping[h] || textTargets.length === 0) continue;
+    if (share(h, (v) => /^[\p{L}][\p{L}' .-]*$/u.test(v)) >= 0.8) mapping[h] = textTargets.shift()!;
+  }
+  return mapping;
+}
+
+export function detectPhoneColumn(headers: string[], rows: Record<string, string>[], mapping: ColumnMapping): string | null {
+  const free = headers.filter((h) => !mapping[h]);
+  const byName = free.find((h) => PHONE_HEADER_WORDS.test(normalizeHeaderKey(h)));
+  if (byName) return byName;
+
+  const sample = rows.slice(0, 200);
+  let best: { header: string; score: number } | null = null;
+  for (const header of free) {
+    const values = sample.map((r) => (r[header] ?? '').trim()).filter(Boolean);
+    if (values.length === 0) continue;
+    const phoneLike = values.filter((v) => /^[+(]?[\d\s().-]{7,20}$/.test(v) && normalizePhoneNumber(v).valid).length;
+    const score = phoneLike / values.length;
+    if (score >= 0.6 && (!best || score > best.score)) best = { header, score };
+  }
+  return best?.header ?? null;
 }
 
 export function inferColumnMapping(
@@ -276,7 +360,7 @@ export async function parseAndValidateImportJob(
       .single();
     if (jobError || !job) throw jobError ?? new Error('Import job not found');
 
-    const { headers, rows } = await parseFileBufferAsync(buffer, fileName);
+    const { headers, rows, headerless } = await parseFileBufferAsync(buffer, fileName);
     if (rows.length === 0) {
       await supabase
         .from('import_jobs')
@@ -290,18 +374,14 @@ export async function parseAndValidateImportJob(
       .select('field_key, field_label')
       .eq('organization_id', job.organization_id);
 
-    const mapping = explicitMapping ?? inferColumnMapping(headers, customFields ?? []);
+    const mapping = explicitMapping ?? (headerless ? inferMappingFromValues(headers, rows) : inferColumnMapping(headers, customFields ?? []));
     if (!Object.values(mapping).includes('phone')) {
-      await supabase
-        .from('import_jobs')
-        .update({
-          status: 'failed',
-          error_message: 'Could not find a phone number column. Provide a column mapping that maps a column to "phone".',
-          column_mapping: mapping,
-        })
-        .eq('id', jobId);
-      return;
+      const phoneColumn = detectPhoneColumn(headers, rows, mapping);
+      if (phoneColumn) mapping[phoneColumn] = 'phone';
     }
+    // Even with no phone column found, store and validate the rows (they
+    // show as "Missing phone number"), so the review screen can let the
+    // user pick the phone column and re-validate instead of a dead end.
 
     await supabase.from('import_jobs').update({ status: 'validating', column_mapping: mapping }).eq('id', jobId);
     await runValidationAndStore(jobId, job.organization_id, rows, mapping);
