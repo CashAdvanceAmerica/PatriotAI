@@ -82,6 +82,22 @@ function CampaignCard({ campaign }: { campaign: CampaignWithCounts }): JSX.Eleme
   const called = counts.total - counts.pending - counts.retry_pending;
   const progressPct = counts.total > 0 ? Math.round((called / counts.total) * 100) : 0;
   const busy = start.isPending || pause.isPending || resume.isPending || stop.isPending || restart.isPending || archive.isPending || deleteCampaign.isPending;
+  const [actionError, setActionError] = useState<{ message: string; reasons: string[] } | null>(null);
+
+  // Runs a lifecycle action and, if the backend refuses (e.g. Start when
+  // the campaign isn't ready), shows why instead of silently doing nothing.
+  function run(action: typeof start, fallback: string) {
+    setActionError(null);
+    action.mutate(campaign.id, {
+      onError: (err) => {
+        const details = err instanceof ApiClientError ? (err.details as { errors?: { message: string }[] } | undefined) : undefined;
+        setActionError({
+          message: err instanceof ApiClientError ? err.message : fallback,
+          reasons: (details?.errors ?? []).map((e) => e.message.replace(/^Campaign cannot start because /, '').replace(/^./, (c) => c.toUpperCase())),
+        });
+      },
+    });
+  }
 
   function handleDelete() {
     if (!window.confirm(`Delete "${campaign.name}"? This permanently removes the campaign and cannot be undone.`)) return;
@@ -123,6 +139,24 @@ function CampaignCard({ campaign }: { campaign: CampaignWithCounts }): JSX.Eleme
         {campaign.calls_per_minute_limit && <span>{campaign.calls_per_minute_limit}/min</span>}
       </div>
 
+      {actionError && (
+        <Alert>
+          <p className="font-medium">{actionError.message}</p>
+          {actionError.reasons.length > 0 && (
+            <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs">
+              {actionError.reasons.map((r) => (
+                <li key={r}>{r}</li>
+              ))}
+            </ul>
+          )}
+          {actionError.reasons.length > 0 && hasPermission('campaigns.edit') && (
+            <Link to={`/campaigns/${campaign.id}?tab=Configuration`} className="mt-1 inline-block text-xs font-medium underline">
+              Fix in campaign settings
+            </Link>
+          )}
+        </Alert>
+      )}
+
       {hasPermission('campaigns.start') && (
         <div className="flex flex-wrap gap-2 border-t border-ink-100 pt-3">
           {hasPermission('campaigns.edit') && (
@@ -137,22 +171,22 @@ function CampaignCard({ campaign }: { campaign: CampaignWithCounts }): JSX.Eleme
             </Link>
           )}
           {['draft', 'scheduled', 'paused'].includes(campaign.status) && (
-            <Button variant="secondary" disabled={busy} onClick={() => (campaign.status === 'paused' ? resume : start).mutate(campaign.id)}>
+            <Button variant="secondary" disabled={busy} onClick={() => run(campaign.status === 'paused' ? resume : start, 'Could not start this campaign.')}>
               {campaign.status === 'paused' ? 'Resume' : 'Start'}
             </Button>
           )}
           {campaign.status === 'running' && (
-            <Button variant="secondary" disabled={busy} onClick={() => pause.mutate(campaign.id)}>
+            <Button variant="secondary" disabled={busy} onClick={() => run(pause, 'Could not pause this campaign.')}>
               Pause
             </Button>
           )}
           {['running', 'paused', 'scheduled'].includes(campaign.status) && (
-            <Button variant="secondary" disabled={busy} onClick={() => stop.mutate(campaign.id)}>
+            <Button variant="secondary" disabled={busy} onClick={() => run(stop, 'Could not stop this campaign.')}>
               Stop
             </Button>
           )}
           {['stopped', 'completed', 'failed'].includes(campaign.status) && (
-            <Button variant="secondary" disabled={busy} onClick={() => restart.mutate(campaign.id)}>
+            <Button variant="secondary" disabled={busy} onClick={() => run(restart, 'Could not restart this campaign.')}>
               Restart
             </Button>
           )}
@@ -161,7 +195,7 @@ function CampaignCard({ campaign }: { campaign: CampaignWithCounts }): JSX.Eleme
           </Button>
           {['draft', 'stopped', 'completed', 'failed'].includes(campaign.status) && hasPermission('campaigns.delete') && (
             <>
-              <Button variant="ghost" disabled={busy} onClick={() => archive.mutate(campaign.id)}>
+              <Button variant="ghost" disabled={busy} onClick={() => run(archive, 'Could not archive this campaign.')}>
                 Archive
               </Button>
               <Button variant="danger" disabled={busy} onClick={handleDelete}>
