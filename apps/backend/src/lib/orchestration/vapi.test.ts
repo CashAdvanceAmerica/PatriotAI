@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { VapiProvider } from './vapi.js';
+import { NO_TRANSFER_INSTRUCTION, VapiProvider } from './vapi.js';
 import { OrchestrationProviderError, OrchestrationProviderNotConfiguredError, type AssistantConfig } from './types.js';
 
 const BASE_CONFIG: AssistantConfig = {
@@ -375,7 +375,7 @@ describe('VapiProvider', () => {
       model: {
         provider: 'anthropic',
         model: 'claude-3-5-sonnet-20241022',
-        messages: [{ role: 'system', content: 'You are a helpful sales agent. This lead works at Acme Inc.' }],
+        messages: [{ role: 'system', content: `You are a helpful sales agent. This lead works at Acme Inc.${NO_TRANSFER_INSTRUCTION}` }],
       },
     });
   });
@@ -448,7 +448,8 @@ describe('VapiProvider', () => {
 
     const overrides = JSON.parse(fetchMock.mock.calls[0][1].body).assistantOverrides;
     expect(overrides['tools:append'].some((t: any) => t.type === 'transferCall')).toBe(false);
-    expect(overrides.model.messages[0].content).toBe('You are a helpful sales agent.');
+    // No transfer number: told to offer a callback instead of transferring.
+    expect(overrides.model.messages[0].content).toBe(`You are a helpful sales agent.${NO_TRANSFER_INSTRUCTION}`);
   });
 
   it('createCall() falls back to "openai"/"gpt-4o-mini" on a model override when llmProvider/llmModel are not supplied', async () => {

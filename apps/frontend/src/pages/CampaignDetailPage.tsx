@@ -511,7 +511,7 @@ function ConfigurationTab({ campaign }: { campaign: CampaignDetail }): JSX.Eleme
 
       <Card className="grid gap-4 sm:grid-cols-2">
         <div>
-          <Label>Transfer number (E.164)</Label>
+          <Label>Transfer number (optional, E.164)</Label>
           <Input value={transferNumber} onChange={(e) => setTransferNumber(e.target.value)} placeholder="+14155550123" disabled={!canEdit} />
         </div>
         <div>

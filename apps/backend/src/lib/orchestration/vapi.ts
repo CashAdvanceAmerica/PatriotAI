@@ -237,6 +237,12 @@ const BACKGROUND_SOUND = 'office';
 export const TRANSFER_TOOL_INSTRUCTION =
   "\n\nCall transfer: when the caller should be transferred (they ask for a person, or your instructions say to transfer), say one short sentence such as \"Sure, transferring you now.\" and call the transferCall tool in that same reply. Never say you are transferring without calling transferCall, and never ask the caller to hold or wait first.";
 
+/** Appended instead when the call has no transfer destination (transfer
+ * is optional per campaign), so the model never promises a transfer it
+ * cannot make. */
+export const NO_TRANSFER_INSTRUCTION =
+  "\n\nCall transfer is not available on this call. If the caller asks for a person, or your instructions say to transfer, do not say you are transferring them: tell them a member of the team will call them back, confirm the best time and number, and use schedule_callback.";
+
 /** Vapi's real transferCall tool (CreateTransferCallToolDTO) for one
  * server-resolved E.164 destination. Blind transfer, and no extra
  * scripted line (message: '') - the assistant's own "transferring you
@@ -821,7 +827,7 @@ export class VapiProvider implements CallOrchestrationProvider {
           // own temperature/max tokens are repeated here too.
           ...(params.llmTemperature != null ? { temperature: params.llmTemperature } : {}),
           ...(params.llmMaxTokens != null ? { maxTokens: params.llmMaxTokens } : {}),
-          messages: [{ role: 'system', content: transferDestination ? `${params.systemPromptOverride}${TRANSFER_TOOL_INSTRUCTION}` : params.systemPromptOverride }],
+          messages: [{ role: 'system', content: `${params.systemPromptOverride}${transferDestination ? TRANSFER_TOOL_INSTRUCTION : NO_TRANSFER_INSTRUCTION}` }],
         };
       }
       payload.assistantOverrides = assistantOverrides;

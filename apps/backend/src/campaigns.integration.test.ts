@@ -179,8 +179,8 @@ describe('Phase 7: campaign engine end-to-end', () => {
     expect(publishedAgentVersionId).toBe(agent.current_version_id ?? publishedAgentVersionId); // sanity, refined below
 
     const preflightNoTransfer = await app.inject({ method: 'GET', url: `/api/v1/campaigns/${campaign.id}/preflight`, headers: { authorization: `Bearer ${token}` } });
-    expect(preflightNoTransfer.json().data.ready).toBe(false);
-    expect(preflightNoTransfer.json().data.errors.some((e: any) => e.code === 'no_transfer_number')).toBe(true);
+    // A transfer number is optional - its absence never blocks a start.
+    expect(preflightNoTransfer.json().data.errors.some((e: any) => e.code === 'no_transfer_number')).toBe(false);
 
     const setTransferRes = await app.inject({ method: 'PATCH', url: `/api/v1/campaigns/${campaign.id}`, headers: { authorization: `Bearer ${token}` }, payload: { transfer_number_e164: '+14845550099' } });
     expect(setTransferRes.statusCode).toBe(200);

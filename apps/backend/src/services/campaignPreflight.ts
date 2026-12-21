@@ -92,9 +92,9 @@ export async function runCampaignPreflight(supabase: Supabase, orgId: string, ca
     }
   }
 
-  if (!campaign.transfer_number_e164) {
-    errors.push({ code: 'no_transfer_number', message: 'Campaign cannot start because no transfer number has been set.' });
-  } else if (!/^\+[1-9]\d{6,14}$/.test(campaign.transfer_number_e164)) {
+  // A transfer number is optional: without one the AI gets no transfer
+  // tool and offers a callback instead (see NO_TRANSFER_INSTRUCTION).
+  if (campaign.transfer_number_e164 && !/^\+[1-9]\d{6,14}$/.test(campaign.transfer_number_e164)) {
     errors.push({ code: 'invalid_transfer_number', message: 'Campaign cannot start because its transfer number is not a valid E.164 number.' });
   }
 

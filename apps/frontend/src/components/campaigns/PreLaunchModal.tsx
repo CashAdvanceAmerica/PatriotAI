@@ -40,7 +40,7 @@ export function PreLaunchModal({
           <dt className="text-ink-500">Calling days</dt>
           <dd className="text-ink-900">{campaign.calling_days.length} day(s)/week</dd>
           <dt className="text-ink-500">Transfer number</dt>
-          <dd className="text-ink-900">{campaign.transfer_number_e164 ?? 'Not set'}</dd>
+          <dd className="text-ink-900">{campaign.transfer_number_e164 ?? 'None (AI offers a callback instead)'}</dd>
         </dl>
 
         <div className="mt-4 space-y-2">
