@@ -21,6 +21,7 @@ import { assignDispositionForCall } from './dispositionEngine.js';
 import { applyCallOutcomeToCampaignLead } from './campaignLeadDisposition.js';
 import { processCallArtifacts } from './processCallArtifacts.js';
 import { clearLiveTranscriptCache } from './liveTranscriptIngestion.js';
+import { APPLY_EMAIL_DISPOSITIONS, sendApplyLinkEmailForCall } from './applyLinkEmail.js';
 import type { getSupabaseAdmin } from '../lib/supabase.js';
 
 type Supabase = ReturnType<typeof getSupabaseAdmin>;
@@ -69,6 +70,27 @@ export async function handleTerminalCall(supabase: Supabase, event: CallTransiti
         // eslint-disable-next-line no-console
         console.error('processCallArtifacts failed for call', event.callId, err);
       });
+    });
+  }
+
+  // Follow-up apply email on a successful call (services/applyLinkEmail.ts
+  // decides whether this call qualifies). Fire-and-forget like the
+  // artifact pipeline above: SMTP must never delay the webhook.
+  if (APPLY_EMAIL_DISPOSITIONS.has(dispositionCode ?? '')) {
+    setImmediate(() => {
+      sendApplyLinkEmailForCall(
+        supabase,
+        { id: event.callId, organization_id: event.organizationId, lead_id: event.call.lead_id ?? null },
+        dispositionCode,
+      )
+        .then((outcome) => {
+          // eslint-disable-next-line no-console
+          console.log(`apply link email for call ${event.callId}: ${outcome}`);
+        })
+        .catch((err) => {
+          // eslint-disable-next-line no-console
+          console.error('apply link email failed for call', event.callId, err);
+        });
     });
   }
 }
