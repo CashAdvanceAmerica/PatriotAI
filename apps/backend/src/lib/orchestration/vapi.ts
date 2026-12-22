@@ -674,6 +674,12 @@ export class VapiProvider implements CallOrchestrationProvider {
     await this.request('PATCH', `/phone-number/${encodeURIComponent(vapiPhoneNumberId)}`, body);
   }
 
+  /** Removes a number from Vapi (DELETE /phone-number/{id}) when it is
+   * removed from PatriotAI, so it isn't left registered there. */
+  async deletePhoneNumber(vapiPhoneNumberId: string): Promise<void> {
+    await this.request('DELETE', `/phone-number/${encodeURIComponent(vapiPhoneNumberId)}`);
+  }
+
   async createAssistant(config: AssistantConfig): Promise<AssistantResult> {
     const payload = this.toVapiAssistantPayload(config);
     const created = await this.requestWithOptionalHooks<{ id: string }>('POST', '/assistant', payload);

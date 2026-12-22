@@ -527,8 +527,23 @@ export async function phoneNumberRoutes(app: FastifyInstance): Promise<void> {
     const orgId = req.user!.organizationId;
     const existing = await getOwnedNumber(supabase, id, orgId);
 
+    // Calls, campaigns and SMS campaigns that used it keep their history
+    // (calls keep the number as text) - the links are cleared by the
+    // database (migration 73), so a number with call history can be removed.
+    const { data: vapiRow } = await supabase.from('phone_numbers').select('vapi_phone_number_id').eq('id', id).maybeSingle();
     const { error } = await supabase.from('phone_numbers').delete().eq('id', id);
     if (error) throw error;
+
+    // Also unregister it from Vapi. Best effort: the removal here already
+    // succeeded, and a number Vapi no longer knows is fine.
+    if (vapiRow?.vapi_phone_number_id) {
+      try {
+        const provider = await getOrgVapiProvider(supabase, orgId);
+        await provider?.deletePhoneNumber(vapiRow.vapi_phone_number_id);
+      } catch (err) {
+        req.log.warn({ err, phoneNumberId: id }, 'Could not remove the number from Vapi');
+      }
+    }
 
     await writeAuditLog({
       organizationId: orgId,

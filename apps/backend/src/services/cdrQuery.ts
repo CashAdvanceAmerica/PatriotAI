@@ -30,7 +30,7 @@ export interface CdrFilters {
 }
 
 const CALL_COLUMNS =
-  'id, organization_id, engine, vapi_call_id, pipecat_call_id, ai_agent_id, ai_agent_version_id, campaign_id, lead_id, phone_number_id, voice_id, direction, customer_number, status, started_at, answered_at, ended_at, duration_seconds, talk_duration_seconds, ended_reason, transfer_status, cost, created_at';
+  'id, organization_id, engine, vapi_call_id, pipecat_call_id, ai_agent_id, ai_agent_version_id, campaign_id, lead_id, phone_number_id, our_number, voice_id, direction, customer_number, status, started_at, answered_at, ended_at, duration_seconds, talk_duration_seconds, ended_reason, transfer_status, cost, created_at';
 
 /** Resolves `filters.disposition` (a disposition CODE or NAME, org-scoped
  * plus system defaults) to the exact set of call ids carrying it. Returns
@@ -164,7 +164,7 @@ export async function buildCdrRows(supabase: Supabase, orgId: string, calls: Rec
   const leadIds = uniq(calls.map((c) => c.lead_id));
   const agentIds = uniq(calls.map((c) => c.ai_agent_id));
   const agentVersionIds = uniq(calls.map((c) => c.ai_agent_version_id));
-  const phoneNumberIds = uniq(calls.map((c) => c.phone_number_id));
+  const phoneNumberIds = uniq(calls.map((c) => c.phone_number_id).filter(Boolean));
 
   const [
     { data: dispositions },
@@ -225,7 +225,8 @@ export async function buildCdrRows(supabase: Supabase, orgId: string, calls: Rec
     const version = versionById.get(call.ai_agent_version_id);
     const resolvedVoiceId = call.voice_id ?? version?.voice_id ?? null;
     const voice = resolvedVoiceId ? voiceById.get(resolvedVoiceId) : null;
-    const phoneNumber = phoneNumberById.get(call.phone_number_id);
+    // A deleted number keeps showing from the call's own saved copy.
+    const ourNumber = phoneNumberById.get(call.phone_number_id)?.phone_number ?? call.our_number ?? '';
 
     const row: CdrRow = {
       call_id: call.id,
@@ -236,8 +237,8 @@ export async function buildCdrRows(supabase: Supabase, orgId: string, calls: Rec
       lead_name: lead ? `${lead.first_name ?? ''} ${lead.last_name ?? ''}`.trim() || null : null,
       // Who called whom: on an incoming call the customer is the caller and
       // our number the destination (they used to be the other way round).
-      caller_number: call.direction === 'inbound' ? call.customer_number : (phoneNumber?.phone_number ?? ''),
-      destination_number: call.direction === 'inbound' ? (phoneNumber?.phone_number ?? '') : call.customer_number,
+      caller_number: call.direction === 'inbound' ? call.customer_number : ourNumber,
+      destination_number: call.direction === 'inbound' ? ourNumber : call.customer_number,
       direction: call.direction,
       ai_agent_id: call.ai_agent_id,
       ai_agent_name: agent?.name ?? null,
