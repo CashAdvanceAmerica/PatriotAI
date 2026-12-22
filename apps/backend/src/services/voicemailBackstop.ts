@@ -24,6 +24,9 @@ import { getSupabaseAdmin } from '../lib/supabase.js';
 import { resolveProviderForCall } from '../lib/orchestration/resolveProvider.js';
 import { transitionCallState } from '../lib/callStateMachine.js';
 import { renderTemplate, spokenVoiceName } from '../lib/promptVariables.js';
+import { isCallScreener } from '../lib/callScreener.js';
+
+export { isCallScreener };
 
 type Supabase = ReturnType<typeof getSupabaseAdmin>;
 
@@ -39,6 +42,11 @@ const VOICEMAIL_GREETING = [
   /\b(can'?t|cannot|unable to) (come to|get to|answer|take) (the phone|your call|the call)\b/i,
   /\bthe (person|party|number|subscriber|customer) you (are|were|have) (trying to reach|called|dialed|dialled|reached)\b/i,
   /\bget back to you\b/i,
+  // Greetings that open with a name: "You've reached Brenda Albitre",
+  // "Brenda Albitre is not available."
+  /\byou('?ve| have) reached\b/i,
+  /\b(is|are) (not |currently not |un|currently un)available\b/i,
+  /\b(can'?t|cannot|unable to) (take|answer|come to) (your|the|my) (call|phone)\b/i,
 ];
 
 /** How much of the call's start the backstop watches. */
@@ -64,6 +72,11 @@ interface CallWatch {
   aiText: string[];
   /** When the other side was last heard (partial or finished words). */
   lastCallerAt: number;
+  /** A call screener answered: the agent gave its name. Voicemail is still
+   * watched for after it (the person may not pick up). */
+  screened: boolean;
+  /** Seconds into the call when the screener was heard. */
+  screenedAtSeconds: number | null;
 }
 
 const watches = new Map<string, CallWatch>();
@@ -71,7 +84,7 @@ const watches = new Map<string, CallWatch>();
 function watchFor(callId: string): CallWatch {
   let w = watches.get(callId);
   if (!w) {
-    w = { callerLines: 0, handled: false, aiText: [], lastCallerAt: Date.now() };
+    w = { callerLines: 0, handled: false, aiText: [], lastCallerAt: Date.now(), screened: false, screenedAtSeconds: null };
     watches.set(callId, w);
     // A call never lasts this long in the watch window; drop the state.
     setTimeout(() => watches.delete(callId), 10 * 60_000).unref?.();
@@ -79,8 +92,53 @@ function watchFor(callId: string): CallWatch {
   return w;
 }
 
+/** A voicemail greeting, and not a call screener asking for a name. */
 export function isVoicemailGreeting(text: string): boolean {
-  return VOICEMAIL_GREETING.some((re) => re.test(text));
+  return !isCallScreener(text) && VOICEMAIL_GREETING.some((re) => re.test(text));
+}
+
+/** How long the AI gets to answer a screener itself before the backend
+ * says the agent's name for it. */
+const SCREENER_ANSWER_DELAY_MS = Number.parseInt(process.env.SCREENER_ANSWER_DELAY_MS ?? '', 10) || 2500;
+/** After a screener, how long voicemail is still watched for (the person
+ * may decline and the call go to voicemail). */
+const AFTER_SCREENER_SECONDS = 75;
+
+/** "Hi, this is Ronnie from Patriot Finance, calling for Brenda Albitre." */
+export async function screenerIntro(supabase: Supabase, call: Record<string, any>): Promise<string> {
+  const [{ data: agent }, { data: voice }, { data: lead }, { data: org }] = await Promise.all([
+    call.ai_agent_id ? supabase.from('ai_agents').select('name').eq('id', call.ai_agent_id).maybeSingle() : Promise.resolve({ data: null }),
+    call.voice_id ? supabase.from('voices').select('name').eq('id', call.voice_id).maybeSingle() : Promise.resolve({ data: null }),
+    call.lead_id ? supabase.from('leads').select('first_name, last_name').eq('id', call.lead_id).maybeSingle() : Promise.resolve({ data: null }),
+    supabase.from('organizations').select('name').eq('id', call.organization_id).maybeSingle(),
+  ]);
+  const name = (agent?.name as string | undefined)?.trim() || spokenVoiceName(voice?.name ?? null) || null;
+  const company = (process.env.EMAIL_COMPANY_NAME || (org?.name as string | undefined) || '').trim();
+  const leadName = [lead?.first_name, lead?.last_name].filter((v) => typeof v === 'string' && v.trim()).join(' ').trim();
+  let intro = name ? `Hi, this is ${name}` : 'Hi there';
+  if (company) intro += ` from ${company}`;
+  if (leadName) intro += `, calling for ${leadName}`;
+  return `${intro}.`;
+}
+
+/** Says the agent's name to a call screener, unless the AI already
+ * answered it, then leaves the line to the screener. */
+async function answerScreener(supabase: Supabase, callId: string, aiLinesBefore: number): Promise<'answered' | 'skipped'> {
+  const w = watches.get(callId);
+  if (!w || w.handled || w.aiText.length > aiLinesBefore) return 'skipped';
+  const { data: call } = await supabase.from('calls').select('*').eq('id', callId).maybeSingle();
+  if (!call || !ACTIVE_STATUSES.has(call.status)) return 'skipped';
+  const providerCallId = call.engine === 'vapi' ? call.vapi_call_id : call.pipecat_call_id;
+  if (!providerCallId) return 'skipped';
+  const provider = (await resolveProviderForCall(supabase, call)) as unknown as {
+    say?: (id: string, text: string, options?: { interruptionsEnabled?: boolean; endCallAfterSpoken?: boolean }) => Promise<void>;
+  };
+  if (typeof provider.say !== 'function') return 'skipped';
+  await waitForQuietLine(callId, 1200);
+  const intro = await screenerIntro(supabase, call);
+  await provider.say(providerCallId, intro, { interruptionsEnabled: false, endCallAfterSpoken: false });
+  await supabase.from('call_events').insert({ call_id: call.id, organization_id: call.organization_id, event_type: 'call.screener_answered', payload: { said: intro } });
+  return 'answered';
 }
 
 /** Rough speaking time for the voicemail script, so the call ends after it
@@ -121,11 +179,11 @@ async function renderVoicemailScript(supabase: Supabase, call: Record<string, an
 
 /** Waits until the other side has been quiet long enough for the beep to
  * have come - or MAX_WAIT_FOR_QUIET_MS, whichever is first. */
-async function waitForQuietLine(callId: string): Promise<void> {
+async function waitForQuietLine(callId: string, quietMs = QUIET_BEFORE_SCRIPT_MS): Promise<void> {
   const w = watches.get(callId);
   if (!w) return;
   const deadline = Date.now() + MAX_WAIT_FOR_QUIET_MS;
-  while (Date.now() - w.lastCallerAt < QUIET_BEFORE_SCRIPT_MS && Date.now() < deadline) {
+  while (Date.now() - w.lastCallerAt < quietMs && Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, QUIET_POLL_MS));
   }
 }
@@ -222,9 +280,31 @@ export function checkForVoicemail(
     w.aiText.push(text);
     return;
   }
+  // A call screener ("say your name and Google Voice will try to connect
+  // you"): the agent says its name and waits. Its lines don't count toward
+  // the voicemail window, which restarts so a voicemail after it ("this
+  // person is not available, please leave a message after the tone") still
+  // gets the script after the tone.
+  if (isCallScreener(text)) {
+    if (!w.screened) {
+      w.screened = true;
+      w.screenedAtSeconds = secondsFromStart;
+      w.callerLines = 0;
+      const aiLinesBefore = w.aiText.length;
+      const timer = setTimeout(() => {
+        answerScreener(supabase, call.id, aiLinesBefore).catch((err) => {
+          // eslint-disable-next-line no-console
+          console.error('voicemailBackstop: could not answer the call screener', call.id, err);
+        });
+      }, SCREENER_ANSWER_DELAY_MS);
+      timer.unref?.();
+    }
+    return;
+  }
   w.callerLines += 1;
   if (w.callerLines > MAX_CALLER_LINES) return;
-  if (secondsFromStart != null && secondsFromStart > MAX_SECONDS_FROM_START) return;
+  const windowEnd = w.screened && w.screenedAtSeconds != null ? w.screenedAtSeconds + AFTER_SCREENER_SECONDS : MAX_SECONDS_FROM_START;
+  if (secondsFromStart != null && secondsFromStart > windowEnd) return;
   if (!isVoicemailGreeting(text)) return;
   w.handled = true;
   const timer = setTimeout(() => {

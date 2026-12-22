@@ -222,3 +222,94 @@ describe('voicemailBackstop - carrier voicemail systems that keep talking', () =
     }
   });
 });
+
+describe('voicemailBackstop - call screeners and name greetings', () => {
+  beforeEach(() => {
+    fake.tables.calls.length = 0;
+    fake.tables.call_events.length = 0;
+    fake.tables.campaigns.length = 0;
+    provider.getCall.mockReset();
+    provider.endCall.mockReset();
+    provider.say.mockReset();
+    resetVoicemailWatches();
+  });
+
+  it('tells screeners apart from voicemail greetings', async () => {
+    const { isCallScreener } = await import('./voicemailBackstop.js');
+    for (const text of [
+      'Hello, please say your name and Google Voice will try to connect you.',
+      'Please state your name after the tone and I will see if this person is available.',
+      "Record your name and reason for calling, and I'll see if they're available.",
+      'The person you are calling is using a screening service.',
+    ]) {
+      expect(isCallScreener(text)).toBe(true);
+      expect(isVoicemailGreeting(text)).toBe(false);
+    }
+    for (const text of [
+      'Brenda Albitre is not available. Please leave a message after the tone.',
+      'Brenda Albitre.',
+      "You've reached Brenda Albitre.",
+      'Is not available.',
+    ]) {
+      expect(isCallScreener(text)).toBe(false);
+    }
+    expect(isVoicemailGreeting('Brenda Albitre is not available.')).toBe(true);
+    expect(isVoicemailGreeting("You've reached Brenda Albitre.")).toBe(true);
+  });
+
+  it("says the agent's name to a screener, waits, then leaves the voicemail if it goes to voicemail", async () => {
+    vi.useFakeTimers();
+    try {
+      fake.tables.campaigns.push({ id: 'camp-scr', leave_voicemail: true, voicemail_message: 'Please call Patriot Finance back.' });
+      fake.tables.ai_agents.push({ id: 'agent-r', name: 'Ronnie' });
+      fake.tables.leads.push({ id: 'lead-b', first_name: 'Brenda', last_name: 'Albitre' });
+      fake.tables.organizations.push({ id: 'org-1', name: 'PatriotFinance' });
+      const call = seedCall({ campaign_id: 'camp-scr', ai_agent_id: 'agent-r', lead_id: 'lead-b' });
+      provider.getCall.mockResolvedValue({ status: 'in-progress', raw: {} });
+      provider.say.mockResolvedValue(undefined);
+      process.env.EMAIL_COMPANY_NAME = 'Patriot Finance';
+
+      checkForVoicemail(fake.supabase as any, call, 'caller', 'Hello, please say your name and Google Voice will try to connect you.', 3);
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(provider.say).toHaveBeenCalledWith('vapi-1', 'Hi, this is Ronnie from Patriot Finance, calling for Brenda Albitre.', { interruptionsEnabled: false, endCallAfterSpoken: false });
+      expect(provider.endCall).not.toHaveBeenCalled();
+
+      // Nobody picks up: the screener hands over to voicemail, late in the call.
+      checkForVoicemail(fake.supabase as any, call, 'caller', 'The person you are calling is not available. Please leave a message after the tone.', 50);
+      await vi.runAllTimersAsync();
+      expect(provider.say).toHaveBeenLastCalledWith('vapi-1', 'Please call Patriot Finance back.', { interruptionsEnabled: false, endCallAfterSpoken: true });
+    } finally {
+      delete process.env.EMAIL_COMPANY_NAME;
+      vi.useRealTimers();
+    }
+  });
+
+  it("doesn't speak for the AI when it already answered the screener", async () => {
+    vi.useFakeTimers();
+    try {
+      const call = seedCall();
+      provider.getCall.mockResolvedValue({ status: 'in-progress', raw: {} });
+      checkForVoicemail(fake.supabase as any, call, 'caller', 'Please say your name and Google Voice will try to connect you.', 3);
+      checkForVoicemail(fake.supabase as any, call, 'ai', 'Hi, this is Ronnie from Patriot Finance.', 4);
+      await vi.runAllTimersAsync();
+      expect(provider.say).not.toHaveBeenCalled();
+      expect(provider.endCall).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('screener-only calls', () => {
+  it('are calls where only the screener spoke', async () => {
+    const { screenerOnlyCall } = await import('../lib/callScreener.js');
+    expect(screenerOnlyCall(['Calling.', "I'll see if this person is available."])).toBe(true);
+    expect(screenerOnlyCall(["I'll see if this person is available.", 'And reason for calling.'])).toBe(true);
+    expect(screenerOnlyCall(["I'll see if this person is available.", 'Hello? Who is this?'])).toBe(false);
+    expect(screenerOnlyCall(['Hello?', 'Yes, this is Brenda.'])).toBe(false);
+    expect(screenerOnlyCall([])).toBe(false);
+    // Google Call Assist, sentence split across lines, person declined.
+    expect(screenerOnlyCall(["Unfortunately, the person you're calling cannot", 'take your call right now. Have a nice day.', "I'm call assist by Google, recording this call for the person you're trying to reach."])).toBe(true);
+    expect(screenerOnlyCall(["I'll see if this person is available.", 'Yes hello this is Mark speaking'])).toBe(false);
+  });
+});

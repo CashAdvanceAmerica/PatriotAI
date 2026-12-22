@@ -19,6 +19,7 @@
 import type { CallStatus, TransferStatus } from '@patriotai/shared';
 import { SYSTEM_DISPOSITION_CODES, type SystemDispositionCode } from '@patriotai/shared';
 import type { getSupabaseAdmin } from '../lib/supabase.js';
+import { screenerOnlyCall } from '../lib/callScreener.js';
 
 type Supabase = ReturnType<typeof getSupabaseAdmin>;
 
@@ -108,6 +109,8 @@ export interface CallOutcomeSignals {
   /** Whether the call was ever answered (answered_at, an in-progress
    * transition, or an inbound call). Unknown (undefined) reads as answered. */
   answered?: boolean;
+  /** A call screener answered and the person never came on the line. */
+  screenerOnly?: boolean;
 }
 
 export interface DispositionDecision {
@@ -160,6 +163,14 @@ export function decideDisposition(signals: CallOutcomeSignals): DispositionDecis
       confidence: 0.9,
       reason: 'Transfer was initiated but the caller disconnected during or after the transfer attempt.',
     };
+  }
+
+  // 3b. Only a call screener ever spoke ("...reason for calling, I'll see
+  // if this person is available") and the person never picked up: a
+  // no-answer to retry, not a conversation. 49 such calls were recorded
+  // as Call Connected (Dec 2026), so those leads were never called again.
+  if (signals.screenerOnly) {
+    return { code: 'NO_ANSWER', confidence: 0.85, reason: 'A call screener answered and the person never came on the line.' };
   }
 
   // 4. A no-interaction-at-all reason always wins over a duration-based
@@ -243,6 +254,14 @@ export async function loadCallOutcomeSignals(supabase: Supabase, call: Record<st
     .order('occurred_at', { ascending: true });
 
   const rows: Array<{ event_type: string; payload: any }> = events ?? [];
+  const { data: callerSegments } = await supabase
+    .from('call_transcript_segments')
+    .select('text')
+    .eq('call_id', call.id)
+    .eq('speaker', 'caller')
+    .order('start_ms', { ascending: true })
+    .limit(30);
+  const screenerOnly = screenerOnlyCall(((callerSegments ?? []) as Array<{ text: string }>).map((s) => s.text ?? ''));
   const amdDetected = rows.some((e) => e.event_type === 'call.amd_detected' || e.payload?.amd === true || e.payload?.status === 'voicemail' || e.payload?.status === 'answering_machine');
   const dncRequested = rows.some((e) => e.event_type === 'call.dnc_requested');
   const answered =
@@ -258,6 +277,7 @@ export async function loadCallOutcomeSignals(supabase: Supabase, call: Record<st
     transferStatus: (call.transfer_status as TransferStatus | null) ?? null,
     dncRequested,
     answered,
+    screenerOnly,
   };
 }
 
