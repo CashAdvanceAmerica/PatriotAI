@@ -19,6 +19,9 @@ function toParams(query: LeadsQuery): string {
   if (query.status) params.set('status', query.status);
   if (query.is_dnc !== undefined) params.set('is_dnc', String(query.is_dnc));
   if (query.search) params.set('search', query.search);
+  if (query.name) params.set('name', query.name);
+  if (query.email) params.set('email', query.email);
+  if (query.last_disposition) params.set('last_disposition', query.last_disposition);
   if (query.state) params.set('state', query.state);
   if (query.called) params.set('called', query.called);
   if (query.has_callback) params.set('has_callback', 'true');

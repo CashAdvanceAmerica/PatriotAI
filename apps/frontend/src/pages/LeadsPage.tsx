@@ -34,6 +34,8 @@ const ROW_HEIGHT = 44;
  */
 interface LeadsView {
   search?: string;
+  name?: string;
+  email?: string;
   status?: LeadStatus;
   dnc?: 'dnc' | 'not_dnc';
   state?: string;
@@ -69,6 +71,8 @@ export function LeadsPage(): JSX.Element {
       status: view.status,
       is_dnc: view.dnc === undefined ? undefined : view.dnc === 'dnc',
       search: view.search,
+      name: view.name,
+      email: view.email,
       state: view.state,
       called: view.called,
       has_callback: view.has_callback || undefined,
@@ -252,6 +256,8 @@ export function LeadsPage(): JSX.Element {
         }}
       >
         <FilterSearch label="Search" placeholder="Name, phone or email..." value={view.search} onChange={(v) => updateView((f) => ({ ...f, search: v }))} />
+        <FilterSearch label="Name" placeholder="e.g. Brenda Albitre" value={view.name} onChange={(v) => updateView((f) => ({ ...f, name: v }))} />
+        <FilterSearch label="Email" placeholder="e.g. @gmail.com" value={view.email} onChange={(v) => updateView((f) => ({ ...f, email: v }))} />
         <FilterSelect
           label="List"
           allLabel="All lists"

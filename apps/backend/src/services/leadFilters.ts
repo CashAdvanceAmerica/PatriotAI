@@ -9,6 +9,8 @@ export interface LeadFilter {
   status?: string;
   is_dnc?: boolean;
   search?: string;
+  name?: string;
+  email?: string;
   /** Case-insensitive match on the lead's state (e.g. "PA"). */
   state?: string;
   /** "never": no call placed yet; "called": at least one call. */
@@ -32,9 +34,31 @@ export function applyLeadFilters<B>(builder: B, filter: LeadFilter): B {
   if (filter.status) b = b.eq('status', filter.status);
   if (filter.is_dnc !== undefined) b = b.eq('is_dnc', filter.is_dnc);
   if (filter.search) {
-    const digitsOnly = filter.search.replace(/\D/g, '');
-    const term = digitsOnly.length >= 3 ? digitsOnly : safeTerm(filter.search);
-    if (term) b = b.or(`first_name.ilike.%${term}%,last_name.ilike.%${term}%,phone_normalized.ilike.%${term}%,email.ilike.%${term}%`);
+    const raw = filter.search.trim();
+    // A phone search only when it's all digits and phone punctuation;
+    // an email like "jane897@gmail.com" is a text search.
+    const looksLikePhone = /^[\d\s()+.-]+$/.test(raw) && raw.replace(/\D/g, '').length >= 3;
+    if (looksLikePhone) {
+      b = b.ilike('phone_normalized', `%${raw.replace(/\D/g, '')}%`);
+    } else if (raw.includes('@')) {
+      const term = safeTerm(raw);
+      if (term) b = b.ilike('email', `%${term}%`);
+    } else {
+      // Each word must match the first name, last name or email, so
+      // "Brenda Albitre" finds Brenda Albitre.
+      for (const word of safeTerm(raw).split(/\s+/).filter(Boolean)) {
+        b = b.or(`first_name.ilike.%${word}%,last_name.ilike.%${word}%,email.ilike.%${word}%,phone_normalized.ilike.%${word}%`);
+      }
+    }
+  }
+  if (filter.name) {
+    for (const word of safeTerm(filter.name).split(/\s+/).filter(Boolean)) {
+      b = b.or(`first_name.ilike.%${word}%,last_name.ilike.%${word}%`);
+    }
+  }
+  if (filter.email) {
+    const term = safeTerm(filter.email);
+    if (term) b = b.ilike('email', `%${term}%`);
   }
   if (filter.state) {
     const state = safeTerm(filter.state);

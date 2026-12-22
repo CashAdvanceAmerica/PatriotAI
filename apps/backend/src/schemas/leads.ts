@@ -51,6 +51,8 @@ export const listLeadsQuerySchema = z.object({
     .optional()
     .transform((v) => (v === undefined ? undefined : v === 'true')),
   search: z.string().trim().max(200).optional(),
+  name: z.string().trim().max(200).optional(),
+  email: z.string().trim().max(200).optional(),
   state: z.string().trim().max(50).optional(),
   called: z.enum(['never', 'called']).optional(),
   has_callback: z
@@ -81,6 +83,8 @@ const leadFilterSchema = z.object({
   status: leadStatusSchema.optional(),
   is_dnc: z.boolean().optional(),
   search: z.string().trim().max(200).optional(),
+  name: z.string().trim().max(200).optional(),
+  email: z.string().trim().max(200).optional(),
   state: z.string().trim().max(50).optional(),
   called: z.enum(['never', 'called']).optional(),
   has_callback: z.boolean().optional(),

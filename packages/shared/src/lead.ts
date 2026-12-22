@@ -173,6 +173,10 @@ export interface LeadFilter {
   status?: LeadStatus;
   is_dnc?: boolean;
   search?: string;
+  /** First and/or last name (each word must match). */
+  name?: string;
+  /** Part of the email address. */
+  email?: string;
   state?: string;
   called?: 'never' | 'called';
   has_callback?: boolean;
