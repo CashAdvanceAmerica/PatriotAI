@@ -19,6 +19,7 @@ import { writeAuditLog } from '../lib/audit.js';
 import { AUDIT_ACTIONS } from '@patriotai/shared';
 import { queueLeadsExport } from '../services/exportGenerators/leadsExport.js';
 import { applyLeadFilters, type LeadFilter } from '../services/leadFilters.js';
+import { sendApplyLinkEmailForCall } from '../services/applyLinkEmail.js';
 
 const LEAD_COLUMNS =
   'id, organization_id, lead_list_id, first_name, last_name, phone_original, phone_normalized, country_code, email, address, city, state, zip, country, status, attempts, last_called_at, last_disposition, next_callback_at, is_dnc, dnc_reason, custom_fields, created_at, updated_at';
@@ -356,6 +357,37 @@ export async function leadRoutes(app: FastifyInstance): Promise<void> {
   // ---------------------------------------------------------------
   // PATCH /api/v1/leads/:id
   // ---------------------------------------------------------------
+  // POST /api/v1/leads/:id/apply-email - sends the apply-link email to
+  // this lead's saved email now (once per lead, like the automatic one).
+  app.post('/:id/apply-email', { preHandler: requirePermission('leads.edit') }, async (req) => {
+    const { id } = req.params as { id: string };
+    uuidSchema.parse(id);
+    const supabase = getSupabaseAdmin();
+    const orgId = req.user!.organizationId;
+    const { data: lead } = await supabase.from('leads').select('id, email').eq('id', id).eq('organization_id', orgId).maybeSingle();
+    if (!lead) throw new NotFoundError('Lead not found.');
+    const { data: lastCall } = await supabase
+      .from('calls')
+      .select('id')
+      .eq('organization_id', orgId)
+      .eq('lead_id', id)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const outcome = await sendApplyLinkEmailForCall(supabase, { id: lastCall?.id ?? null, organization_id: orgId, lead_id: id }, null, { manual: true });
+    const messages: Record<string, string> = {
+      sent: `Apply email sent to ${lead.email}.`,
+      no_email: 'This lead has no email address. Add one with Edit first.',
+      already_sent: 'The apply email was already sent to this lead.',
+      suppressed: 'This email address is on the suppression list.',
+      smtp_not_configured: 'Email is not set up. Connect Resend in Settings > Integrations.',
+      disabled: 'Apply emails are turned off on the server.',
+      failed: 'Sending failed. Check the email settings and try again.',
+    };
+    if (outcome !== 'sent') throw new ValidationError(messages[outcome] ?? `Not sent (${outcome}).`);
+    return ok({ outcome }, { message: messages.sent });
+  });
+
   app.patch('/:id', { preHandler: requirePermission('leads.edit') }, async (req) => {
     const { id } = req.params as { id: string };
     uuidSchema.parse(id);

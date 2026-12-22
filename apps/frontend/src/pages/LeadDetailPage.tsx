@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, PhoneCall, Radio, FileText, Mic } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
-import { useLead, useUpdateLead } from '../hooks/useLeads';
+import { useLead, useSendApplyEmail, useUpdateLead } from '../hooks/useLeads';
 import { Alert, Badge, Button, Card, Input, Label } from '../components/ui';
 import { ApiClientError } from '../lib/apiClient';
 import { LEAD_STATUSES, type LeadStatus } from '@patriotai/shared';
@@ -13,6 +13,8 @@ export function LeadDetailPage(): JSX.Element {
   const { hasPermission } = useAuth();
   const leadQuery = useLead(id);
   const updateLead = useUpdateLead();
+  const sendApply = useSendApplyEmail();
+  const [applyNote, setApplyNote] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -32,6 +34,17 @@ export function LeadDetailPage(): JSX.Element {
         </Card>
       </div>
     );
+  }
+
+  async function handleSendApply() {
+    setError(null);
+    setApplyNote(null);
+    try {
+      await sendApply.mutateAsync(lead!.id);
+      setApplyNote(`Apply email sent to ${lead!.email}.`);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Could not send the apply email.');
+    }
   }
 
   async function handleSubmit(form: Record<string, unknown>) {
@@ -62,6 +75,11 @@ export function LeadDetailPage(): JSX.Element {
             {lead.status}
           </Badge>
           {lead.is_dnc && <Badge tone="danger">DNC</Badge>}
+          {hasPermission('leads.edit') && !editing && lead.email && (
+            <Button variant="secondary" disabled={sendApply.isPending} onClick={handleSendApply}>
+              {sendApply.isPending ? 'Sending...' : 'Send apply email'}
+            </Button>
+          )}
           {hasPermission('leads.edit') && !editing && (
             <Button variant="secondary" onClick={() => setEditing(true)}>
               Edit
@@ -73,6 +91,11 @@ export function LeadDetailPage(): JSX.Element {
       {error && (
         <div className="mt-4">
           <Alert>{error}</Alert>
+        </div>
+      )}
+      {applyNote && !error && (
+        <div className="mt-4">
+          <Alert variant="success">{applyNote}</Alert>
         </div>
       )}
 

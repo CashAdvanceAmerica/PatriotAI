@@ -94,6 +94,12 @@ export function useUpdateLead() {
   });
 }
 
+export function useSendApplyEmail() {
+  return useMutation({
+    mutationFn: (id: string) => api.post<{ outcome: string }>(`/leads/${id}/apply-email`),
+  });
+}
+
 export function useDeleteLead() {
   const queryClient = useQueryClient();
   return useMutation({

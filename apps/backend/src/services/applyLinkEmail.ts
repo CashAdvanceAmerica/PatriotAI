@@ -97,12 +97,15 @@ export type ApplyEmailOutcome =
  * apply_link_emails row). */
 export async function sendApplyLinkEmailForCall(
   supabase: Supabase,
-  call: { id: string; organization_id: string; lead_id: string | null },
+  call: { id: string | null; organization_id: string; lead_id: string | null },
   dispositionCode: string | null,
+  /** A person chose to send it (lead page button): skips the
+   * successful-call check. call.id may then be null. */
+  opts: { manual?: boolean } = {},
 ): Promise<ApplyEmailOutcome> {
   const config = applyEmailConfig();
   if (!config.enabled) return 'disabled';
-  if (!dispositionCode || !APPLY_EMAIL_DISPOSITIONS.has(dispositionCode)) return 'not_successful';
+  if (!opts.manual && (!dispositionCode || !APPLY_EMAIL_DISPOSITIONS.has(dispositionCode))) return 'not_successful';
   if (!call.lead_id) return 'no_lead';
 
   const { data: lead } = await supabase
