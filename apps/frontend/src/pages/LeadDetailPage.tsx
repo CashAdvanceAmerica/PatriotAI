@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, PhoneCall, Radio, FileText, Mic } from 'lucide-react';
+import { ArrowLeft } from 'lucide-react';
+import { LeadActivity } from '../components/leads/LeadActivity';
 import { useAuth } from '../hooks/useAuth';
 import { useLead, useSendApplyEmail, useUpdateLead } from '../hooks/useLeads';
 import { Alert, Badge, Button, Card, Input, Label } from '../components/ui';
@@ -137,12 +138,7 @@ export function LeadDetailPage(): JSX.Element {
         </div>
       )}
 
-      <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <EmptySection icon={PhoneCall} title="Call History" note="Arrives with the dialer phase (call records / CDR)." />
-        <EmptySection icon={Radio} title="Campaign History" note="Arrives once campaigns exist (Phase 3)." />
-        <EmptySection icon={Mic} title="Recordings" note="Arrives with voice/telephony integration." />
-        <EmptySection icon={FileText} title="Transcripts" note="Arrives with AI agent + call transcription." />
-      </div>
+      <LeadActivity leadId={lead.id} />
     </div>
   );
 }
@@ -153,24 +149,6 @@ function Row({ label, value }: { label: string; value: string | null | undefined
       <dt className="text-ink-500">{label}</dt>
       <dd className="text-right text-ink-800">{value || '—'}</dd>
     </div>
-  );
-}
-
-function EmptySection({
-  icon: Icon,
-  title,
-  note,
-}: {
-  icon: typeof PhoneCall;
-  title: string;
-  note: string;
-}): JSX.Element {
-  return (
-    <Card className="flex flex-col items-center justify-center py-8 text-center">
-      <Icon className="h-6 w-6 text-ink-300" />
-      <p className="mt-2 text-sm font-medium text-ink-700">{title}</p>
-      <p className="mt-1 text-xs text-ink-500">{note}</p>
-    </Card>
   );
 }
 
