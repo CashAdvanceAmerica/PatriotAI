@@ -19,6 +19,7 @@ import { organizationRoutes } from './routes/organizations.js';
 import { auditLogRoutes } from './routes/auditLogs.js';
 import { leadListRoutes } from './routes/leadLists.js';
 import { leadRoutes } from './routes/leads.js';
+import { applyEmailRoutes } from './routes/applyEmails.js';
 import { leadCustomFieldRoutes } from './routes/leadCustomFields.js';
 import { dncRoutes } from './routes/dnc.js';
 import { importJobRoutes } from './routes/importJobs.js';
@@ -167,6 +168,7 @@ export function buildApp() {
       api.register(auditLogRoutes, { prefix: '/audit-logs' });
       api.register(leadListRoutes, { prefix: '/lead-lists' });
       api.register(leadRoutes, { prefix: '/leads' });
+      api.register(applyEmailRoutes, { prefix: '/apply-emails' });
       api.register(leadCustomFieldRoutes, { prefix: '/lead-custom-fields' });
       api.register(dncRoutes, { prefix: '/dnc' });
       api.register(importJobRoutes, { prefix: '/import-jobs' });

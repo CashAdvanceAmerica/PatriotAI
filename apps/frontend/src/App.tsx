@@ -39,6 +39,7 @@ const AgentDetailPage = lazyPage(() => import('./pages/AgentDetailPage'), (m) =>
 const ScriptsPage = lazyPage(() => import('./pages/ScriptsPage'), (m) => m.ScriptsPage);
 const VoicesPage = lazyPage(() => import('./pages/VoicesPage'), (m) => m.VoicesPage);
 const PhoneNumbersPage = lazyPage(() => import('./pages/PhoneNumbersPage'), (m) => m.PhoneNumbersPage);
+const ApplyEmailsPage = lazyPage(() => import('./pages/ApplyEmailsPage'), (m) => m.ApplyEmailsPage);
 const MessagingPage = lazyPage(() => import('./pages/MessagingPage'), (m) => m.MessagingPage);
 const SettingsLayout = lazyPage(() => import('./pages/settings/SettingsLayout'), (m) => m.SettingsLayout);
 const OrganizationSettingsPage = lazyPage(() => import('./pages/settings/OrganizationSettingsPage'), (m) => m.OrganizationSettingsPage);
@@ -91,6 +92,7 @@ export default function App(): JSX.Element {
             <Route path="/voices" element={<VoicesPage />} />
             <Route path="/dids" element={<PhoneNumbersPage />} />
             <Route path="/messaging" element={<MessagingPage />} />
+            <Route path="/apply-emails" element={<ApplyEmailsPage />} />
 
             <Route path="/settings" element={<SettingsLayout />}>
               <Route index element={<Navigate to="/settings/organization" replace />} />

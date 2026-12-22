@@ -16,6 +16,7 @@ import {
   ListOrdered,
   Users,
   MessageSquare,
+  MailCheck,
   Settings,
   type LucideIcon,
 } from 'lucide-react';
@@ -49,6 +50,7 @@ export const NAV_ITEMS: NavItem[] = [
   { id: 'inbound-routes', label: 'Inbound Routes', path: '/inbound-routes', icon: Route, builtInPhase1: true },
   { id: 'queues', label: 'Queues', path: '/queues', icon: ListOrdered, builtInPhase1: true },
   { id: 'users', label: 'Users', path: '/users', icon: Users, builtInPhase1: true },
+  { id: 'apply-emails', label: 'Apply Emails', path: '/apply-emails', icon: MailCheck, builtInPhase1: true },
   { id: 'messaging', label: 'Messaging', path: '/messaging', icon: MessageSquare, builtInPhase1: true },
   { id: 'settings', label: 'Settings', path: '/settings', icon: Settings, builtInPhase1: true },
 ];

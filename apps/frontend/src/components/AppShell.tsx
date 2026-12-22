@@ -4,6 +4,7 @@ import { Loader2 } from 'lucide-react';
 import { Sidebar } from './Sidebar';
 import { LiveMonitorSocketProvider } from '../hooks/useLiveMonitor';
 import { preloadAllPages } from '../lib/lazyPage';
+import { ApplyEmailNotifier } from './ApplyEmailNotifier';
 
 export function AppShell(): JSX.Element {
   useEffect(() => {
@@ -35,6 +36,7 @@ export function AppShell(): JSX.Element {
             </Suspense>
           </div>
         </main>
+        <ApplyEmailNotifier />
       </div>
     </LiveMonitorSocketProvider>
   );
