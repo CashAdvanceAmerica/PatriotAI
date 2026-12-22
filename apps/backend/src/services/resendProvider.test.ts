@@ -32,6 +32,14 @@ describe('Resend provider', () => {
     expect(JSON.parse(init.body as string)).toEqual({ from: 'Patriot Finance <noreply@patriotfinance.site>', to: ['a@b.com'], subject: 'S', html: '<p>H</p>', text: 'H' });
   });
 
+  it('sends hidden copies as bcc', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: 'msg_2' }), { status: 200 }));
+    __setResendFetchForTests(fetchMock as unknown as typeof fetch);
+    await sendEmail(resendRow(), { to: 'a@b.com', bcc: ['team@patriotfinance.site'], subject: 'S', html: 'x' }, TEST_KEY);
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(init.body as string).bcc).toEqual(['team@patriotfinance.site']);
+  });
+
   it('turns an unverified-domain refusal into a clear error', async () => {
     __setResendFetchForTests((async () => new Response(JSON.stringify({ message: 'The patriotfinance.site domain is not verified.' }), { status: 403 })) as unknown as typeof fetch);
     const err = await sendEmail(resendRow(), { to: 'a@b.com', subject: 'S', html: 'x' }, TEST_KEY).catch((e) => e);

@@ -49,6 +49,8 @@ export interface SendEmailInput {
   subject: string;
   html: string;
   text?: string;
+  /** Hidden copies (e.g. the company's own mailbox). */
+  bcc?: string[];
 }
 
 /**
@@ -108,6 +110,7 @@ export async function sendEmail(settings: SmtpSettingsRow, input: SendEmailInput
     const info = await transport.sendMail({
       from: settings.from_name ? `"${settings.from_name}" <${settings.from_email}>` : settings.from_email,
       to: input.to,
+      ...(input.bcc?.length ? { bcc: input.bcc } : {}),
       subject: input.subject,
       html: input.html,
       text: input.text,
@@ -168,7 +171,7 @@ async function sendViaResend(settings: SmtpSettingsRow, input: SendEmailInput, e
     res = await (fetchOverride ?? fetch)(RESEND_API_URL, {
       method: 'POST',
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from, to: [input.to], subject: input.subject, html: input.html, ...(input.text ? { text: input.text } : {}) }),
+      body: JSON.stringify({ from, to: [input.to], ...(input.bcc?.length ? { bcc: input.bcc } : {}), subject: input.subject, html: input.html, ...(input.text ? { text: input.text } : {}) }),
       signal: AbortSignal.timeout(20_000),
     });
   } catch (err) {

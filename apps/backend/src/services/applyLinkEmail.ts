@@ -27,6 +27,12 @@ export function applyEmailConfig() {
     applyUrl: process.env.APPLY_LINK_URL || 'https://www.patriotfinance.site/apply',
     fromEmail: process.env.APPLY_EMAIL_FROM || 'noreply@patriotfinance.site',
     fromName: process.env.APPLY_EMAIL_FROM_NAME || 'Patriot Finance',
+    // Hidden copy of every apply email, e.g. the company's own mailbox
+    // (comma-separated). Empty = no copy.
+    bcc: (process.env.APPLY_EMAIL_BCC ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s)),
     subject: process.env.APPLY_EMAIL_SUBJECT || 'Your next step with Patriot Finance: apply online',
     websiteUrl: emailBrand().websiteUrl,
     logoUrl: emailBrand().logoUrl,
@@ -168,7 +174,7 @@ export async function sendApplyLinkEmailForCall(
   };
 
   try {
-    await sendEmail(settings, { to: email, subject: config.subject, html, text });
+    await sendEmail(settings, { to: email, bcc: config.bcc.filter((b) => b.toLowerCase() !== email.toLowerCase()), subject: config.subject, html, text });
     await supabase
       .from('apply_link_emails')
       .update({ status: 'sent', sent_at: new Date().toISOString() })
