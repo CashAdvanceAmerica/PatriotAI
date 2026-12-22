@@ -22,6 +22,7 @@ import { encryptCredentials } from '../lib/crypto/credentials.js';
 import { createTelephonyProviderAdapter, type PhoneNumberCapabilities } from '../lib/telephony/index.js';
 import { toAdapterCredentials } from './phoneNumberProviders.js';
 import { ensureVapiPhoneNumberImported, getOrgVapiProvider } from '../services/callOrigination.js';
+import { removePhoneNumbers } from '../services/phoneNumberRemoval.js';
 
 const PHONE_NUMBER_COLUMNS =
   'id, organization_id, provider_key, provider_number_id, phone_number, friendly_name, capabilities, status, assigned_agent_id, assigned_campaign_id, sip_trunk_metadata, vapi_phone_number_id, created_by, created_at, updated_at';
@@ -531,19 +532,7 @@ export async function phoneNumberRoutes(app: FastifyInstance): Promise<void> {
     // (calls keep the number as text) - the links are cleared by the
     // database (migration 73), so a number with call history can be removed.
     const { data: vapiRow } = await supabase.from('phone_numbers').select('vapi_phone_number_id').eq('id', id).maybeSingle();
-    const { error } = await supabase.from('phone_numbers').delete().eq('id', id);
-    if (error) throw error;
-
-    // Also unregister it from Vapi. Best effort: the removal here already
-    // succeeded, and a number Vapi no longer knows is fine.
-    if (vapiRow?.vapi_phone_number_id) {
-      try {
-        const provider = await getOrgVapiProvider(supabase, orgId);
-        await provider?.deletePhoneNumber(vapiRow.vapi_phone_number_id);
-      } catch (err) {
-        req.log.warn({ err, phoneNumberId: id }, 'Could not remove the number from Vapi');
-      }
-    }
+    await removePhoneNumbers(supabase, orgId, [{ id, vapi_phone_number_id: vapiRow?.vapi_phone_number_id ?? null }], req.log);
 
     await writeAuditLog({
       organizationId: orgId,

@@ -28,6 +28,8 @@ export interface TelephonyProviderSummary {
   masked_credential: string | null;
   last_synced_at: string | null;
   last_error: string | null;
+  /** Phone numbers from this provider currently in PatriotAI. */
+  number_count?: number;
 }
 
 export type PhoneNumberStatus = 'active' | 'inactive' | 'releasing';

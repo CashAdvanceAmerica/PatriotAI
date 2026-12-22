@@ -23,6 +23,19 @@ export function useSaveTelephonyProviderCredentials() {
   });
 }
 
+export function useDisconnectTelephonyProvider() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ key, removeNumbers }: { key: TelephonyProviderKey; removeNumbers: boolean }) =>
+      api.delete<{ disconnected: boolean; numbers_removed: number }>(`/phone-number-providers/${key}/credentials?remove_numbers=${removeNumbers}`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['telephony-providers'] });
+      queryClient.invalidateQueries({ queryKey: ['telephony-provider-balance'] });
+      queryClient.invalidateQueries({ queryKey: ['phone-numbers'] });
+    },
+  });
+}
+
 export function useTestTelephonyProviderConnection() {
   const queryClient = useQueryClient();
   return useMutation({

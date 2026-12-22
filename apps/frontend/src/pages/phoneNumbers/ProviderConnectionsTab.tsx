@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { TelephonyProviderSummary } from '@patriotai/shared';
 import { useAuth } from '../../hooks/useAuth';
 import {
+  useDisconnectTelephonyProvider,
   useSaveTelephonyProviderCredentials,
   useTelephonyProviderBalance,
   useTelephonyProviders,
@@ -45,6 +46,12 @@ function TwilioTelnyxCard({ provider }: { provider: TelephonyProviderSummary }):
   const canManage = hasPermission('numbers.manage');
   const save = useSaveTelephonyProviderCredentials();
   const test = useTestTelephonyProviderConnection();
+  const disconnect = useDisconnectTelephonyProvider();
+  const isConnected = Boolean(provider.masked_credential);
+  const numberCount = provider.number_count ?? 0;
+  const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
+  const [removeNumbers, setRemoveNumbers] = useState(true);
+  const [disconnectMessage, setDisconnectMessage] = useState<string | null>(null);
 
   const [accountSid, setAccountSid] = useState('');
   const [authToken, setAuthToken] = useState('');
@@ -68,8 +75,26 @@ function TwilioTelnyxCard({ provider }: { provider: TelephonyProviderSummary }):
       setAuthToken('');
       setApiKey('');
       setSaved(true);
+      setDisconnectMessage(null);
     } catch (err) {
       setError(err instanceof ApiClientError || err instanceof Error ? err.message : 'Could not save credentials.');
+    }
+  }
+
+  async function handleDisconnect() {
+    setError(null);
+    setSaved(false);
+    setTestResult(null);
+    try {
+      const result = await disconnect.mutateAsync({ key: provider.key, removeNumbers: removeNumbers && numberCount > 0 });
+      setConfirmingDisconnect(false);
+      setDisconnectMessage(
+        result.numbers_removed > 0
+          ? `Disconnected. ${result.numbers_removed} number${result.numbers_removed === 1 ? '' : 's'} removed (call history is kept).`
+          : 'Disconnected.',
+      );
+    } catch (err) {
+      setError(err instanceof ApiClientError ? err.message : 'Could not disconnect.');
     }
   }
 
@@ -99,18 +124,29 @@ function TwilioTelnyxCard({ provider }: { provider: TelephonyProviderSummary }):
       {canManage && (
         <div className="mt-4 space-y-2">
           {error && <Alert>{error}</Alert>}
-          {saved && !error && <Alert variant="success">Credentials saved.</Alert>}
+          {saved && !error && <Alert variant="success">Credentials saved. Click "Test connection" to confirm they work.</Alert>}
+          {disconnectMessage && !error && <Alert variant="success">{disconnectMessage}</Alert>}
           {provider.key === 'twilio' ? (
             <>
               <div>
                 <Label htmlFor="twilio-sid">Account SID</Label>
-                <Input id="twilio-sid" placeholder="AC..." value={accountSid} onChange={(e) => setAccountSid(e.target.value)} />
+                <Input
+                  id="twilio-sid"
+                  name="twilio-account-sid"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="AC..."
+                  value={accountSid}
+                  onChange={(e) => setAccountSid(e.target.value)}
+                />
               </div>
               <div>
                 <Label htmlFor="twilio-token">Auth Token</Label>
                 <Input
                   id="twilio-token"
+                  name="twilio-auth-token"
                   type="password"
+                  autoComplete="new-password"
                   placeholder={provider.masked_credential ? 'Enter a new value to replace it' : 'Auth token'}
                   value={authToken}
                   onChange={(e) => setAuthToken(e.target.value)}
@@ -122,7 +158,9 @@ function TwilioTelnyxCard({ provider }: { provider: TelephonyProviderSummary }):
               <Label htmlFor="telnyx-key">API key</Label>
               <Input
                 id="telnyx-key"
+                name="telnyx-api-key"
                 type="password"
+                autoComplete="new-password"
                 placeholder={provider.masked_credential ? 'Enter a new value to replace it' : 'KEY...'}
                 value={apiKey}
                 onChange={(e) => setApiKey(e.target.value)}
@@ -130,14 +168,47 @@ function TwilioTelnyxCard({ provider }: { provider: TelephonyProviderSummary }):
             </div>
           )}
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            <Button variant="secondary" disabled={save.isPending} onClick={handleSave}>
-              {save.isPending ? 'Saving...' : 'Save credentials'}
+            <Button variant={isConnected ? 'secondary' : 'primary'} disabled={save.isPending} onClick={handleSave}>
+              {save.isPending ? (isConnected ? 'Saving...' : 'Connecting...') : isConnected ? 'Update credentials' : 'Connect'}
             </Button>
-            <Button variant="secondary" disabled={test.isPending || !provider.masked_credential} onClick={handleTest}>
+            <Button variant="secondary" disabled={test.isPending || !isConnected} onClick={handleTest}>
               {test.isPending ? 'Testing...' : 'Test connection'}
             </Button>
+            {isConnected && !confirmingDisconnect && (
+              <Button variant="danger" disabled={disconnect.isPending} onClick={() => setConfirmingDisconnect(true)}>
+                Disconnect
+              </Button>
+            )}
             {testResult && <span className={testResult.success ? 'text-xs text-green-700' : 'text-xs text-red-600'}>{testResult.message}</span>}
           </div>
+
+          {confirmingDisconnect && (
+            <div className="space-y-2 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-ink-800">
+              <p className="font-medium">
+                Disconnect {provider.display_name} ({provider.masked_credential})?
+              </p>
+              <p className="text-xs text-ink-600">
+                Its saved credentials are deleted from PatriotAI. Nothing changes in your {provider.display_name} account, and no number is released there.
+              </p>
+              {numberCount > 0 && (
+                <label className="flex items-start gap-2 text-xs">
+                  <input type="checkbox" className="mt-0.5" checked={removeNumbers} onChange={(e) => setRemoveNumbers(e.target.checked)} />
+                  <span>
+                    Also remove this account's {numberCount} phone number{numberCount === 1 ? '' : 's'} from PatriotAI (recommended - otherwise
+                    campaigns could still dial with {numberCount === 1 ? 'it' : 'them'}). Call history keeps the number.
+                  </span>
+                </label>
+              )}
+              <div className="flex gap-2">
+                <Button variant="danger" disabled={disconnect.isPending} onClick={handleDisconnect}>
+                  {disconnect.isPending ? 'Disconnecting...' : 'Disconnect'}
+                </Button>
+                <Button variant="ghost" disabled={disconnect.isPending} onClick={() => setConfirmingDisconnect(false)}>
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </Card>

@@ -8,6 +8,7 @@ import { writeAuditLog } from '../lib/audit.js';
 import { AUDIT_ACTIONS, TELEPHONY_PROVIDER_LABELS, type TelephonyProviderKey, type TelephonyProviderSummary } from '@patriotai/shared';
 import { decryptCredentials, encryptCredentials, maskSecret, type EncryptedEnvelope } from '../lib/crypto/credentials.js';
 import { createTelephonyProviderAdapter, type TelephonyProviderCredentials } from '../lib/telephony/index.js';
+import { removePhoneNumbers } from '../services/phoneNumberRemoval.js';
 
 /** Decrypts a stored credential row into the shape lib/telephony/index.ts's
  * createTelephonyProviderAdapter expects. */
@@ -47,6 +48,9 @@ export async function phoneNumberProviderRoutes(app: FastifyInstance): Promise<v
     if (error) throw error;
 
     const byKey = new Map((credRows ?? []).map((r) => [r.provider_key as TelephonyProviderKey, r]));
+    const { data: numberRows } = await supabase.from('phone_numbers').select('provider_key').eq('organization_id', orgId);
+    const numberCount = new Map<string, number>();
+    for (const n of numberRows ?? []) numberCount.set(n.provider_key, (numberCount.get(n.provider_key) ?? 0) + 1);
 
     const summaries: TelephonyProviderSummary[] = (Object.keys(TELEPHONY_PROVIDER_LABELS) as TelephonyProviderKey[]).map((key) => {
       if (key === 'byon') {
@@ -58,6 +62,7 @@ export async function phoneNumberProviderRoutes(app: FastifyInstance): Promise<v
           masked_credential: null,
           last_synced_at: null,
           last_error: null,
+          number_count: numberCount.get(key) ?? 0,
         };
       }
       const row = byKey.get(key);
@@ -77,6 +82,7 @@ export async function phoneNumberProviderRoutes(app: FastifyInstance): Promise<v
         masked_credential: masked,
         last_synced_at: row?.last_synced_at ?? null,
         last_error: row?.last_error ?? null,
+        number_count: numberCount.get(key) ?? 0,
       };
     });
 
@@ -151,6 +157,59 @@ export async function phoneNumberProviderRoutes(app: FastifyInstance): Promise<v
         },
         { message: 'Credentials saved.' },
       ),
+    );
+  });
+
+  // DELETE /api/v1/phone-number-providers/:key/credentials?remove_numbers=true
+  // Disconnects the account: deletes its stored credentials. With
+  // remove_numbers=true (the UI's default) its numbers are removed from
+  // PatriotAI and Vapi too - otherwise Vapi could still dial with them.
+  // Never releases anything at the carrier.
+  app.delete('/:key/credentials', async (req) => {
+    const { key } = req.params as { key: string };
+    const providerKey = telephonyProviderKeySchema.parse(key);
+    if (providerKey === 'byon') throw new ValidationError('BYON has no provider connection to disconnect.');
+    const removeNumbers = String((req.query as { remove_numbers?: string }).remove_numbers ?? 'false') === 'true';
+    const supabase = getSupabaseAdmin();
+    const orgId = req.user!.organizationId;
+
+    const { data: existing } = await supabase
+      .from('phone_number_provider_credentials')
+      .select('id')
+      .eq('organization_id', orgId)
+      .eq('provider_key', providerKey)
+      .maybeSingle();
+    if (!existing) throw new NotFoundError(`${TELEPHONY_PROVIDER_LABELS[providerKey]} is not connected.`);
+
+    let removed = 0;
+    if (removeNumbers) {
+      const { data: numbers, error: numbersError } = await supabase
+        .from('phone_numbers')
+        .select('id, vapi_phone_number_id')
+        .eq('organization_id', orgId)
+        .eq('provider_key', providerKey);
+      if (numbersError) throw numbersError;
+      removed = await removePhoneNumbers(supabase, orgId, numbers ?? [], req.log);
+    }
+
+    const { error } = await supabase.from('phone_number_provider_credentials').delete().eq('id', existing.id);
+    if (error) throw error;
+
+    await writeAuditLog({
+      organizationId: orgId,
+      userId: req.user!.id,
+      action: AUDIT_ACTIONS.TELEPHONY_PROVIDER_DISCONNECTED,
+      entityType: 'phone_number_provider_credentials',
+      entityId: existing.id,
+      oldValue: { provider_key: providerKey },
+      newValue: { numbers_removed: removed },
+      ipAddress: req.ip,
+    });
+
+    const label = TELEPHONY_PROVIDER_LABELS[providerKey];
+    return ok(
+      { disconnected: true, numbers_removed: removed },
+      { message: removed > 0 ? `${label} disconnected and ${removed} number${removed === 1 ? '' : 's'} removed.` : `${label} disconnected.` },
     );
   });
 
