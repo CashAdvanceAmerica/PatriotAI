@@ -19,6 +19,7 @@
 import { getSupabaseAdmin } from '../lib/supabase.js';
 import { AnthropicTextProvider } from '../lib/llm/anthropic.js';
 import type { CallSummary } from '@patriotai/shared';
+import { sendApplyLinkEmailForCall } from './applyLinkEmail.js';
 
 type Supabase = ReturnType<typeof getSupabaseAdmin>;
 
@@ -33,9 +34,11 @@ const SUMMARY_SYSTEM_PROMPT = `You analyze a phone call transcript between an AI
   "objections": ["objection the caller raised, if any", "..."],
   "questions": ["question the caller asked, if any", "..."],
   "next_action": "a short recommended next action, or null",
-  "outcome": "a short label for how the call ended, or null"
+  "outcome": "a short label for how the call ended, or null",
+  "customer_email": "the email address the caller gave for themselves, or null"
 }
-key_points, objections and questions must always be arrays (use [] when there are none). Base everything strictly on the transcript - never invent details that are not in it.`;
+key_points, objections and questions must always be arrays (use [] when there are none). Base everything strictly on the transcript - never invent details that are not in it.
+For customer_email: the transcript is speech-to-text, so rebuild the address from what the caller spelled out ("at" = @, "dot" = ., digits as digits, lowercase, no spaces). Use the caller's own spelling and their latest correction over the agent's read-backs (e.g. "there's no dot, it's all together" means no dot). Give null if the caller gave no email or it is too unclear to rebuild with confidence.`;
 
 export interface ParsedCallSummary {
   summary: string;
@@ -45,6 +48,7 @@ export interface ParsedCallSummary {
   questions: string[] | null;
   next_action: string | null;
   outcome: string | null;
+  customer_email: string | null;
 }
 
 /** Extracts and validates the structured summary from a raw LLM text
@@ -52,6 +56,13 @@ export interface ParsedCallSummary {
  * fence (common even when explicitly told not to) but otherwise requires
  * a genuinely well-formed object with the required shape - never
  * silently coerces garbage into a fake summary. */
+/** A plausible single email address, lowercased; anything else is null. */
+export function toEmail(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const email = v.trim().toLowerCase().replace(/\s+/g, '');
+  return /^[a-z0-9._%+-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$/.test(email) ? email : null;
+}
+
 export function parseSummaryResponse(raw: string): ParsedCallSummary {
   const fenceMatch = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const jsonText = (fenceMatch ? fenceMatch[1] : raw).trim();
@@ -73,6 +84,7 @@ export function parseSummaryResponse(raw: string): ParsedCallSummary {
     questions: toNullableStringArray(parsed.questions),
     next_action: toNullableString(parsed.next_action),
     outcome: toNullableString(parsed.outcome),
+    customer_email: toEmail(parsed.customer_email),
   };
 }
 
@@ -136,5 +148,36 @@ export async function generateCallSummary(callId: string): Promise<CallSummary |
     return null;
   }
 
-  return upsertSummary(supabase, callId, transcript.organization_id, parsed, model);
+  const summary = await upsertSummary(supabase, callId, transcript.organization_id, parsed, model);
+  if (parsed.customer_email) {
+    await useEmailFromCall(supabase, callId, parsed.customer_email).catch((err) => {
+      // eslint-disable-next-line no-console
+      console.error('apply email from transcript failed for call', callId, err);
+    });
+  }
+  return summary;
+}
+
+/** The caller gave an email on the call: if their lead has none yet, save
+ * it, then send the apply email (sendApplyLinkEmailForCall decides whether
+ * the call qualifies and sends at most once per lead). An email already on
+ * the lead is never overwritten. */
+async function useEmailFromCall(supabase: Supabase, callId: string, email: string): Promise<void> {
+  const { data: call } = await supabase.from('calls').select('id, organization_id, lead_id').eq('id', callId).maybeSingle();
+  if (!call?.lead_id) return;
+  const { data: lead } = await supabase.from('leads').select('id, email, custom_fields').eq('id', call.lead_id).maybeSingle();
+  if (!lead || (lead.email as string | null)?.trim()) return;
+  const { error } = await supabase
+    .from('leads')
+    .update({ email, custom_fields: { ...((lead.custom_fields as Record<string, unknown>) ?? {}), email_source: 'call_transcript', email_source_call_id: callId } })
+    .eq('id', lead.id)
+    // Only while still empty (imports store a missing email as '').
+    .or('email.is.null,email.eq.');
+  if (error) throw error;
+
+  const { data: assigned } = await supabase.from('call_dispositions').select('dispositions(code)').eq('call_id', callId).maybeSingle();
+  const code = ((assigned as { dispositions?: { code?: string } | null } | null)?.dispositions?.code ?? null) as string | null;
+  const outcome = await sendApplyLinkEmailForCall(supabase, { id: call.id, organization_id: call.organization_id, lead_id: call.lead_id }, code);
+  // eslint-disable-next-line no-console
+  console.log(`apply link email (email from transcript) for call ${callId}: ${outcome}`);
 }
