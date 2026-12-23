@@ -416,11 +416,15 @@ export async function campaignRoutes(app: FastifyInstance): Promise<void> {
     const supabase = getSupabaseAdmin();
     const orgId = req.user!.organizationId;
     const existing = await getOwnedCampaign(supabase, id, orgId);
-    // Only the introduction name may change while running - it's read per
-    // call, so the next call simply uses the new name.
-    const onlyIntroName = Object.keys(body).every((k) => k === 'intro_name');
+    // Only the introduction name and the inbound script may change while
+    // running - both are read per call, so the next call simply uses them.
+    const onlyIntroName = Object.keys(body).every((k) => k === 'intro_name' || k === 'inbound_script_id');
     if (existing.status === 'running' && !onlyIntroName) {
       throw new ValidationError('Pause this campaign before editing its configuration.');
+    }
+    if (body.inbound_script_id) {
+      const { data: script } = await supabase.from('scripts').select('id').eq('id', body.inbound_script_id).eq('organization_id', orgId).maybeSingle();
+      if (!script) throw new ValidationError('That inbound script was not found.');
     }
 
     const { data: updated, error } = await supabase.from('campaigns').update(body).eq('id', id).select('*').single();
@@ -461,6 +465,7 @@ export async function campaignRoutes(app: FastifyInstance): Promise<void> {
         name: `${existing.name} (copy)`,
         description: existing.description,
         intro_name: existing.intro_name ?? null,
+        inbound_script_id: existing.inbound_script_id ?? null,
         status: 'draft',
         timezone: existing.timezone,
         calling_window_start: existing.calling_window_start,

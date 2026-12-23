@@ -25,6 +25,8 @@ export const createCampaignSchema = z.object({
     .nullable()
     .optional()
     .transform((v) => (v ? v : null)),
+  /** Script for inbound calls (people calling us); null = the outbound one. */
+  inbound_script_id: uuidSchema.nullable().optional(),
   timezone: z.string().trim().min(1).max(100).default('America/New_York'),
   calling_window_start: timeSchema.default('09:00'),
   calling_window_end: timeSchema.default('18:00'),

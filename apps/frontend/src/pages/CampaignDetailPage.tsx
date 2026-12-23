@@ -270,6 +270,7 @@ function ConfigurationTab({ campaign }: { campaign: CampaignDetail }): JSX.Eleme
   const [kbIds, setKbIds] = useState<string[]>(v?.knowledge_base_ids ?? []);
   const [transferNumber, setTransferNumber] = useState(campaign.transfer_number_e164 ?? '');
   const [introName, setIntroName] = useState(campaign.intro_name ?? '');
+  const [inboundScriptId, setInboundScriptId] = useState(campaign.inbound_script_id ?? '');
   const [voicemailEnabled, setVoicemailEnabled] = useState(campaign.voicemail_detection_enabled);
   const [voicemailMessage, setVoicemailMessage] = useState(campaign.voicemail_message ?? '');
   const [leaveVoicemail, setLeaveVoicemail] = useState(campaign.leave_voicemail);
@@ -324,6 +325,7 @@ function ConfigurationTab({ campaign }: { campaign: CampaignDetail }): JSX.Eleme
         calling_days: callingDays,
         timezone,
         intro_name: introName.trim() || null,
+        inbound_script_id: inboundScriptId || null,
       });
       const currentNumbers = campaign.phone_numbers.map((p) => p.id).sort().join(',');
       if ([...phoneNumberIds].sort().join(',') !== currentNumbers) {
@@ -493,7 +495,7 @@ function ConfigurationTab({ campaign }: { campaign: CampaignDetail }): JSX.Eleme
           </p>
         </div>
         <div>
-          <Label>Script</Label>
+          <Label>Outbound script</Label>
           <select className="w-full rounded-md border border-ink-300 bg-white px-3 py-2 text-sm" value={scriptId} onChange={(e) => setScriptId(e.target.value)} disabled={!canEdit}>
             <option value="">None</option>
             {(scriptsQuery.data?.data ?? []).map((s: any) => (
@@ -507,6 +509,20 @@ function ConfigurationTab({ campaign }: { campaign: CampaignDetail }): JSX.Eleme
               Upload or write a new script
             </Link>
             , then select it here.
+          </p>
+        </div>
+        <div>
+          <Label>Inbound script</Label>
+          <select className="w-full rounded-md border border-ink-300 bg-white px-3 py-2 text-sm" value={inboundScriptId} onChange={(e) => setInboundScriptId(e.target.value)} disabled={!canEdit}>
+            <option value="">Same as outbound (skip its opening)</option>
+            {(scriptsQuery.data?.data ?? []).map((s: any) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+          <p className="mt-1 text-xs text-ink-500">
+            Used when someone calls one of this campaign's numbers or calls back. The agent follows it step by step, the same way as an outbound call, and the apply link is emailed after a completed call.
           </p>
         </div>
         <div>

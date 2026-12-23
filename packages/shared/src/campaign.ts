@@ -78,6 +78,8 @@ export interface Campaign {
   description: string | null;
   /** How the AI introduces the company on calls; null = the campaign name. */
   intro_name: string | null;
+  /** Script for inbound calls; null = the outbound script. */
+  inbound_script_id?: string | null;
   status: CampaignStatus;
   timezone: string;
   calling_window_start: string;

@@ -130,8 +130,11 @@ export async function resolveInboundContext(supabase: Supabase, vapiPhoneNumberI
   return { phoneNumber, callerE164, lead, campaign, lastCall };
 }
 
-function inboundSection(ctx: InboundContext, campaignLabel: string | null, lastSummary: string | null, timeZone: string): string {
-  const lines: string[] = ['INBOUND CALL: this person called us. You are answering the phone - not placing a call.'];
+function inboundSection(ctx: InboundContext, campaignLabel: string | null, lastSummary: string | null, timeZone: string, hasInboundScript = false): string {
+  const lines: string[] = [
+    'INBOUND CALL: this person called us. You are answering the phone - not placing a call.',
+    "Ignore any outbound opening in your instructions above (\"may I speak with...\", \"I'm calling on behalf of...\", \"I was reaching out...\"): they called you.",
+  ];
   if (ctx.lead) {
     const name = [ctx.lead.first_name, ctx.lead.last_name].filter(Boolean).join(' ').trim();
     const when = describeWhen(ctx.lastCall?.created_at, timeZone);
@@ -145,10 +148,17 @@ function inboundSection(ctx: InboundContext, campaignLabel: string | null, lastS
   } else {
     lines.push(`We don't have this caller on file yet (calling from ${ctx.callerE164 ?? 'an unknown number'}).`);
   }
-  lines.push(
-    "Early in the call, find out (or confirm) the caller's name, the best phone number to reach them, their email, and why they're calling. Ask naturally, one thing at a time, and skip anything you already know. Save what you learn with save_caller_details as soon as you have it (call it again when you learn more).",
-    `Then help them: answer their questions and, if it fits, take them through the ${campaignLabel ? `${campaignLabel} ` : ''}conversation below. The script was written for outbound calls - skip its opening and introduction, and don't ask things they've already told you.`,
-  );
+  if (hasInboundScript) {
+    lines.push(
+      'Follow the INBOUND script below from the start, step by step, exactly as you would an outbound call: confirm who they are, explain the offer, collect the details one question at a time, collect and confirm their email, and close by telling them the application link will be emailed after the call. Skip only what they have already told you.',
+      'Save what you learn with save_caller_details as soon as you have it (call it again when you learn more).',
+    );
+  } else {
+    lines.push(
+      "Early in the call, find out (or confirm) the caller's name, the best phone number to reach them, their email, and why they're calling. Ask naturally, one thing at a time, and skip anything you already know. Save what you learn with save_caller_details as soon as you have it (call it again when you learn more).",
+      `Then help them: answer their questions and, if it fits, take them through the ${campaignLabel ? `${campaignLabel} ` : ''}conversation below. The script was written for outbound calls - skip its opening and introduction, and don't ask things they've already told you.`,
+    );
+  }
   return lines.join('\n');
 }
 
@@ -174,15 +184,24 @@ export async function handleAssistantRequest(supabase: Supabase, message: Record
     const agentId = (campaignContext?.version.ai_agent_id ?? agentVersion.agent_id) as string;
     const campaign = campaignContext ? ctx.campaign : null;
 
-    const [actualVoice, orgRow, timezoneFromOrg] = await Promise.all([
+    const [actualVoice, orgRow, timezoneFromOrg, agentRow] = await Promise.all([
       resolveActualVoice(supabase, orgId, agentVersion, campaignContext?.voiceOverride ?? null),
       supabase.from('organizations').select('name').eq('id', orgId).maybeSingle(),
       organizationTimezone(supabase, orgId),
+      supabase.from('ai_agents').select('name').eq('id', agentId).maybeSingle(),
     ]);
     const timeZone = campaignContext?.callingRules?.timezone ?? timezoneFromOrg ?? 'America/New_York';
-    const voiceName = spokenVoiceName(actualVoice.name) ?? 'your assistant';
-    const campaignLabel = campaign ? campaignIntroName(campaign) : null;
-    const company = campaignLabel ?? ((orgRow.data?.name as string | undefined)?.trim() || null);
+    // The name the agent goes by on outbound calls ("Ronnie"), not the TTS
+    // voice's catalog name ("Sarah") - callers heard "this is Sarah from
+    // Ronnie Biggs" and hung up.
+    const voiceName = (agentRow.data?.name as string | undefined)?.trim() || spokenVoiceName(actualVoice.name) || 'your assistant';
+    const orgName = (process.env.EMAIL_COMPANY_NAME || (orgRow.data?.name as string | undefined) || '').trim() || null;
+    const introName = campaign ? campaignIntroName(campaign) : null;
+    // "Introduce as" is meant to be the company; a person's name there (the
+    // agent's own) is not a company to thank them for calling.
+    const introIsAgent = Boolean(introName && voiceName && introName.toLowerCase().includes(voiceName.toLowerCase()));
+    const campaignLabel = introName && !introIsAgent ? introName : orgName;
+    const company = campaignLabel ?? orgName;
 
     const promptContext: PromptVariableContext = {
       first_name: ctx.lead?.first_name || undefined,
@@ -199,18 +218,20 @@ export async function handleAssistantRequest(supabase: Supabase, message: Record
       lastSummary = (data?.summary as string | undefined)?.slice(0, 600) ?? null;
     }
 
+    const inboundScriptId = (campaign?.inbound_script_id as string | null | undefined) ?? null;
     const scriptAndKnowledge = await resolveCallScriptAndKnowledge(
       supabase,
       orgId,
       agentId,
-      campaignContext ? campaignContext.scriptId : undefined,
+      inboundScriptId ?? (campaignContext ? campaignContext.scriptId : undefined),
       campaignContext ? campaignContext.knowledgeBaseIds : undefined,
     );
+    const hasInboundScript = Boolean(inboundScriptId && scriptAndKnowledge.scriptContent);
 
     const systemPrompt = composeSystemPrompt([
       renderTemplate(agentVersion.system_prompt ?? '', promptContext),
       ...personalityLines(agentVersion.personality),
-      inboundSection(ctx, campaignLabel, lastSummary, timeZone),
+      inboundSection(ctx, campaignLabel, lastSummary, timeZone, hasInboundScript),
       buildScriptSection(scriptAndKnowledge.scriptContent, promptContext),
       scriptAndKnowledge.hasKnowledgeBase ? KNOWLEDGE_BASE_INSTRUCTION : null,
       buildTimeAndCallbackSection(timeZone),
@@ -218,8 +239,11 @@ export async function handleAssistantRequest(supabase: Supabase, message: Record
     ]);
 
     const firstName = (ctx.lead?.first_name as string | undefined)?.trim();
+    const fromCompany = company ? ` from ${company}` : '';
     const firstMessage = firstName
-      ? `Hi ${firstName}, thanks for calling ${ctx.lastCall ? 'back' : company ? company : 'us'}! This is ${voiceName}${ctx.lastCall && company ? ` from ${company}` : ''}. How can I help you today?`
+      ? ctx.lastCall
+        ? `Hi ${firstName}, thanks for calling back! This is ${voiceName}${fromCompany}. How can I help you today?`
+        : `Hi ${firstName}, thanks for calling${company ? ` ${company}` : ''}! This is ${voiceName}. How can I help you today?`
       : `Hi, thanks for calling${company ? ` ${company}` : ''}! This is ${voiceName}. May I ask who I'm speaking with?`;
 
     const transferDestination = campaignContext?.transferDestination ?? (agentVersion.transfer_rules?.transfer_to as string | null | undefined) ?? null;

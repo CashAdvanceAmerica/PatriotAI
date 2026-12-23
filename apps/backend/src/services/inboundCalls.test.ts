@@ -65,7 +65,7 @@ describe('inbound calls', () => {
 
     expect(response.error).toBeUndefined();
     const opts = buildInboundAssistant.mock.calls[0][1] as Record<string, any>;
-    expect(opts.firstMessage).toBe('Hi Priya, thanks for calling back! This is your assistant from MVA. How can I help you today?');
+    expect(opts.firstMessage).toBe('Hi Priya, thanks for calling back! This is Intake from MVA. How can I help you today?');
     expect(opts.systemPrompt).toContain('INBOUND CALL');
     expect(opts.systemPrompt).toContain('about MVA');
     expect(opts.systemPrompt).toContain('save_caller_details');
@@ -81,8 +81,26 @@ describe('inbound calls', () => {
     const response = await handleAssistantRequest(fake.supabase as any, assistantRequest('+14845553333'));
     expect(response.error).toBeUndefined();
     const opts = buildInboundAssistant.mock.calls[0][1] as Record<string, any>;
-    expect(opts.firstMessage).toBe("Hi, thanks for calling MVA! This is your assistant. May I ask who I'm speaking with?");
+    expect(opts.firstMessage).toBe("Hi, thanks for calling MVA! This is Intake. May I ask who I'm speaking with?");
     expect(opts.systemPrompt).toContain("don't have this caller on file");
+  });
+
+  it("uses the campaign's inbound script and walks the caller through it like an outbound call", async () => {
+    const scriptId = randomUUID();
+    fake.tables.scripts.push({ id: scriptId, organization_id: orgId, name: 'Inbound', content: 'INBOUND STEP 1: confirm their full name.' });
+    fake.tables.campaigns[0].inbound_script_id = scriptId;
+    await handleAssistantRequest(fake.supabase as any, assistantRequest('+14845553333'));
+    const opts = buildInboundAssistant.mock.calls[0][1] as Record<string, any>;
+    expect(opts.systemPrompt).toContain('INBOUND STEP 1');
+    expect(opts.systemPrompt).toContain('Follow the INBOUND script below from the start');
+    expect(opts.systemPrompt).not.toContain('skip its opening');
+  });
+
+  it('does not call the agent a company when "Introduce as" holds its own name', async () => {
+    fake.tables.campaigns[0].intro_name = 'Intake Smith';
+    await handleAssistantRequest(fake.supabase as any, assistantRequest('+14845553333'));
+    const opts = buildInboundAssistant.mock.calls[0][1] as Record<string, any>;
+    expect(opts.firstMessage).not.toContain('calling Intake Smith');
   });
 
   it('saves an unknown caller as a new lead when they give their details', async () => {
