@@ -12,7 +12,9 @@ import { useAuth } from '../hooks/useAuth';
 import {
   useAttachLeads,
   useCampaign,
+  useCampaignCooldown,
   useCampaignLeads,
+  useResetCooldown,
   useCampaignLifecycleAction,
   useCampaignPreflight,
   useCreateCampaignVersion,
@@ -106,9 +108,23 @@ export function CampaignDetailPage(): JSX.Element {
       </div>
 
       <div className="mt-6">
+        {(tab === 'Overview' || tab === 'Leads') && (
+          <CooldownNotice
+            campaignId={campaign.id}
+            onShow={() => {
+              setSearchParams((prev) => {
+                const next = new URLSearchParams(prev);
+                next.set('tab', 'Leads');
+                next.set('leads', 'waiting');
+                return next;
+              }, { replace: true });
+              setTab('Leads');
+            }}
+          />
+        )}
         {tab === 'Overview' && <OverviewTab campaign={campaign} />}
         {tab === 'Configuration' && <ConfigurationTab campaign={campaign} />}
-        {tab === 'Leads' && <LeadsTab campaignId={campaign.id} />}
+        {tab === 'Leads' && <LeadsTab key={searchParams.get('leads') ?? ''} campaignId={campaign.id} initialFilter={searchParams.get('leads') ?? ''} />}
         {tab === 'Settings' && <SettingsTab campaignId={campaign.id} />}
       </div>
     </div>
@@ -592,9 +608,68 @@ function ConfigurationTab({ campaign }: { campaign: CampaignDetail }): JSX.Eleme
   );
 }
 
-function LeadsTab({ campaignId }: { campaignId: string }): JSX.Element {
+/** "in 2h 15m" until a time, or "now" once it has passed. */
+function untilText(iso: string): string {
+  const ms = new Date(iso).getTime() - Date.now();
+  if (ms <= 0) return 'now';
+  const mins = Math.round(ms / 60_000);
+  if (mins < 60) return `in ${mins}m`;
+  const h = Math.floor(mins / 60);
+  return h < 24 ? `in ${h}h ${mins % 60}m` : `in ${Math.floor(h / 24)}d ${h % 24}h`;
+}
+
+/** Remaining leads held back by the retry delay / lead cooldown: how many,
+ * when the next is due, and a way to see them or dial them now. */
+function CooldownNotice({ campaignId, onShow }: { campaignId: string; onShow: () => void }): JSX.Element | null {
   const { hasPermission } = useAuth();
-  const [statusFilter, setStatusFilter] = useState('');
+  const cooldown = useCampaignCooldown(campaignId).data;
+  const resetCooldown = useResetCooldown();
+  const [confirming, setConfirming] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  if (message) return <div className="mb-4"><Alert variant="success">{message}</Alert></div>;
+  if (!cooldown || cooldown.waiting === 0) return null;
+  async function dialNow() {
+    const r = await resetCooldown.mutateAsync({ id: campaignId, all_matching: true });
+    setConfirming(false);
+    setMessage(`${r.reset} lead(s) no longer waiting - they will be dialed as soon as a line is free (within calling hours).`);
+  }
+  return (
+    <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-gold-300 bg-gold-50 px-4 py-3 text-sm text-ink-800">
+      <span>
+        <span className="font-semibold">{cooldown.waiting}</span> remaining lead(s) are waiting on the cooldown
+        {cooldown.next_due_at && (
+          <>
+            {' '}- next one due <span className="font-medium">{new Date(cooldown.next_due_at).toLocaleString()}</span> ({untilText(cooldown.next_due_at)})
+          </>
+        )}
+        . {cooldown.due_now} can be called now.
+      </span>
+      <div className="ml-auto flex gap-2">
+        <Button variant="ghost" onClick={onShow}>
+          Show them
+        </Button>
+        {hasPermission('campaigns.edit') &&
+          (confirming ? (
+            <>
+              <Button disabled={resetCooldown.isPending} onClick={dialNow}>
+                {resetCooldown.isPending ? 'Resetting...' : `Confirm: dial all ${cooldown.waiting} now`}
+              </Button>
+              <Button variant="ghost" onClick={() => setConfirming(false)}>
+                Cancel
+              </Button>
+            </>
+          ) : (
+            <Button onClick={() => setConfirming(true)}>Reset cooldown & dial now</Button>
+          ))}
+      </div>
+    </div>
+  );
+}
+
+function LeadsTab({ campaignId, initialFilter = '' }: { campaignId: string; initialFilter?: string }): JSX.Element {
+  const { hasPermission } = useAuth();
+  const [statusFilter, setStatusFilter] = useState(initialFilter);
+  const resetCooldown = useResetCooldown();
   const [page, setPage] = useState(1);
   const leadsQuery = useCampaignLeads(campaignId, page, 25, statusFilter || undefined);
   const leadListsQuery = useLeadLists();
@@ -699,6 +774,8 @@ function LeadsTab({ campaignId }: { campaignId: string }): JSX.Element {
             <option value="">All leads</option>
             <option value="fresh">Fresh (never dialed)</option>
             <option value="dialed">Already dialed</option>
+            <option value="waiting">Waiting on cooldown</option>
+            <option value="due">Callable now</option>
             {['pending', 'queued', 'dialing', 'connected', 'completed', 'retry_pending', 'failed', 'skipped', 'dnc'].map((s) => (
               <option key={s} value={s}>
                 {s}
@@ -720,9 +797,30 @@ function LeadsTab({ campaignId }: { campaignId: string }): JSX.Element {
                   </Button>
                 </>
               ) : (
-                <Button variant="danger" onClick={() => setConfirmingRemove(true)}>
-                  <Trash2 className="h-4 w-4" /> Remove selected
-                </Button>
+                <>
+                  {statusFilter === 'waiting' && (
+                    <Button
+                      disabled={resetCooldown.isPending}
+                      onClick={async () => {
+                        setError(null);
+                        try {
+                          const r = await resetCooldown.mutateAsync(
+                            selection.allMatching ? { id: campaignId, all_matching: true } : { id: campaignId, campaign_lead_ids: Array.from(selection.selected) },
+                          );
+                          selection.clear();
+                          setNotice(`${r.reset} lead(s) reset - they will be dialed as soon as a line is free (within calling hours).`);
+                        } catch (err) {
+                          setError(describeApiError(err, 'Failed to reset the cooldown.'));
+                        }
+                      }}
+                    >
+                      Reset cooldown & dial now
+                    </Button>
+                  )}
+                  <Button variant="danger" onClick={() => setConfirmingRemove(true)}>
+                    <Trash2 className="h-4 w-4" /> Remove selected
+                  </Button>
+                </>
               )}
             </SelectionBar>
           </div>
@@ -757,13 +855,26 @@ function LeadsTab({ campaignId }: { campaignId: string }): JSX.Element {
                   <td className="px-2 py-1">{row.leads ? `${row.leads.first_name} ${row.leads.last_name}` : '-'}</td>
                   <td className="px-2 py-1">{row.leads?.phone_normalized ?? '-'}</td>
                   <td className="px-2 py-1">
-                    <Badge>{row.status}</Badge>
+                    {['pending', 'retry_pending'].includes(row.status) && row.next_eligible_at && new Date(row.next_eligible_at).getTime() > Date.now() ? (
+                      <Badge tone="warning">waiting (cooldown)</Badge>
+                    ) : (
+                      <Badge>{row.status}</Badge>
+                    )}
                   </td>
                   <td className="px-2 py-1">
                     {row.final_disposition ? <Badge tone="neutral">{hideVendorName(row.final_disposition)}</Badge> : <span className="text-ink-400">-</span>}
                   </td>
                   <td className="px-2 py-1">{row.attempt_count}</td>
-                  <td className="px-2 py-1">{row.next_eligible_at ? new Date(row.next_eligible_at).toLocaleString() : '-'}</td>
+                  <td className="px-2 py-1">
+                    {row.next_eligible_at ? (
+                      <>
+                        {new Date(row.next_eligible_at).toLocaleString()}
+                        {new Date(row.next_eligible_at).getTime() > Date.now() && <span className="ml-1 text-gold-700">({untilText(row.next_eligible_at)})</span>}
+                      </>
+                    ) : (
+                      '-'
+                    )}
+                  </td>
                   {hasPermission('campaigns.edit') && (
                     <td className="px-2 py-1 text-right">
                       <button

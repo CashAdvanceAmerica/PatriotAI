@@ -199,3 +199,30 @@ export function useUpdateDialingSettings() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['dialing-settings'] }),
   });
 }
+
+export interface CampaignCooldown {
+  waiting: number;
+  due_now: number;
+  next_due_at: string | null;
+}
+
+/** Leads still to be dialed that are held back by the retry delay or the
+ * lead cooldown, and when the next one comes due. */
+export function useCampaignCooldown(id: string | undefined) {
+  return useQuery({
+    queryKey: ['campaigns', id, 'cooldown'],
+    queryFn: () => api.get<CampaignCooldown>(`/campaigns/${id}/leads/cooldown`),
+    enabled: Boolean(id),
+    refetchInterval: 60_000,
+  });
+}
+
+/** Makes waiting leads callable right away (attempts stay as they are). */
+export function useResetCooldown() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, ...body }: { id: string; campaign_lead_ids?: string[]; all_matching?: boolean }) =>
+      api.post<{ reset: number }>(`/campaigns/${id}/leads/reset-cooldown`, body),
+    onSuccess: (_d, v) => invalidate(queryClient, v.id),
+  });
+}

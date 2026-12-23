@@ -65,6 +65,10 @@ async function loadScopedCampaignLeads(
  * dialed in this campaign) and "dialed" (already dialed at least once). */
 function applyCampaignLeadStatusFilter<B>(builder: B, status: string): B {
   const b = builder as any;
+  // "waiting": still to be dialed, but held back by the retry delay or the
+  // lead cooldown; "due": still to be dialed and callable now.
+  if (status === 'waiting') return b.in('status', ['pending', 'retry_pending']).gt('next_eligible_at', new Date().toISOString());
+  if (status === 'due') return b.in('status', ['pending', 'retry_pending']).or(`next_eligible_at.is.null,next_eligible_at.lte.${new Date().toISOString()}`);
   if (status === 'fresh') return b.eq('attempt_count', 0);
   if (status === 'dialed') return b.gt('attempt_count', 0);
   return b.eq('status', status);
@@ -824,13 +828,62 @@ export async function campaignRoutes(app: FastifyInstance): Promise<void> {
     await getOwnedCampaign(supabase, id, orgId);
 
     let builder = supabase.from('campaign_leads').select('*, leads(id, first_name, last_name, phone_normalized)', { count: 'exact' }).eq('campaign_id', id);
-    if (query.status) builder = builder.eq('status', query.status);
+    if (query.status) builder = applyCampaignLeadStatusFilter(builder, query.status);
     const from = (page - 1) * pageSize;
     const to = from + pageSize - 1;
-    builder = builder.order('added_at', { ascending: false }).range(from, to);
+    builder =
+      query.status === 'waiting'
+        ? builder.order('next_eligible_at', { ascending: true }).range(from, to)
+        : builder.order('added_at', { ascending: false }).range(from, to);
     const { data, error, count } = await builder;
     if (error) throw error;
     return ok(data ?? [], { pagination: paginationMeta(page, pageSize, count ?? 0) });
+  });
+
+  // GET /api/v1/campaigns/:id/leads/cooldown - how many leads still to be
+  // dialed are waiting on the retry delay / lead cooldown, and when the
+  // next one comes due.
+  app.get('/:id/leads/cooldown', { preHandler: requirePermission('campaigns.view') }, async (req) => {
+    const { id } = req.params as { id: string };
+    uuidSchema.parse(id);
+    const supabase = getSupabaseAdmin();
+    await getOwnedCampaign(supabase, id, req.user!.organizationId);
+    const now = new Date().toISOString();
+    const [waiting, due, next] = await Promise.all([
+      supabase.from('campaign_leads').select('id', { count: 'exact', head: true }).eq('campaign_id', id).in('status', ['pending', 'retry_pending']).gt('next_eligible_at', now),
+      supabase.from('campaign_leads').select('id', { count: 'exact', head: true }).eq('campaign_id', id).in('status', ['pending', 'retry_pending']).or(`next_eligible_at.is.null,next_eligible_at.lte.${now}`),
+      supabase.from('campaign_leads').select('next_eligible_at').eq('campaign_id', id).in('status', ['pending', 'retry_pending']).gt('next_eligible_at', now).order('next_eligible_at', { ascending: true }).limit(1).maybeSingle(),
+    ]);
+    for (const r of [waiting, due, next]) if (r.error) throw r.error;
+    return ok({ waiting: waiting.count ?? 0, due_now: due.count ?? 0, next_due_at: (next.data?.next_eligible_at as string | undefined) ?? null });
+  });
+
+  // POST /api/v1/campaigns/:id/leads/reset-cooldown - makes leads that are
+  // waiting on the retry delay / lead cooldown callable right away. Their
+  // attempts and last outcome stay as they are.
+  app.post('/:id/leads/reset-cooldown', { preHandler: requirePermission('campaigns.edit') }, async (req) => {
+    const { id } = req.params as { id: string };
+    uuidSchema.parse(id);
+    const body = (req.body ?? {}) as { campaign_lead_ids?: string[]; all_matching?: boolean };
+    const ids = Array.isArray(body.campaign_lead_ids) ? body.campaign_lead_ids.filter((x) => typeof x === 'string') : [];
+    if (!body.all_matching && ids.length === 0) throw new ValidationError('Choose leads, or all leads waiting on cooldown.');
+    ids.forEach((x) => uuidSchema.parse(x));
+    const supabase = getSupabaseAdmin();
+    const orgId = req.user!.organizationId;
+    await getOwnedCampaign(supabase, id, orgId);
+    const now = new Date().toISOString();
+    let reset = 0;
+    const run = async (batch?: string[]) => {
+      let q = supabase.from('campaign_leads').update({ next_eligible_at: null }).eq('campaign_id', id).in('status', ['pending', 'retry_pending']).gt('next_eligible_at', now);
+      if (batch) q = q.in('id', batch);
+      const { data, error } = await q.select('id');
+      if (error) throw error;
+      reset += (data ?? []).length;
+    };
+    if (body.all_matching) await run();
+    else for (const batch of chunkArray(ids, ID_QUERY_BATCH_SIZE)) await run(batch);
+    await writeAuditLog({ organizationId: orgId, userId: req.user!.id, action: AUDIT_ACTIONS.CAMPAIGN_UPDATED, entityType: 'campaign', entityId: id, newValue: { cooldown_reset: reset }, ipAddress: req.ip });
+    return ok({ reset });
   });
 
   // POST /api/v1/campaigns/:id/leads/remove - detach lead(s) from this
