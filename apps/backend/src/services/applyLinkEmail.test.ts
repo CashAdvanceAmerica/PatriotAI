@@ -20,6 +20,7 @@ function fakeSupabase(tables: Record<string, Row[]>) {
       or: () => builder,
       is: (col: string, val: unknown) => (filters.push((r) => (r[col] ?? null) === val), builder),
       limit: () => builder,
+      in: (col: string, vals: unknown[]) => (filters.push((r) => vals.includes(r[col])), builder),
       insert: (row: Row) => {
         mode = 'insert';
         payload = row;
@@ -168,9 +169,11 @@ describe('apply email right after a completed script (inbound and outbound)', ()
   });
   afterEach(() => __setSmtpTransportForTests(null));
 
-  it('sends on a completed outbound call whatever the disposition', async () => {
+  it('sends on a completed outbound call whatever the disposition, and stops redials', async () => {
+    tables.campaign_leads = [{ id: 'cl-1', lead_id: 'lead-1', status: 'retry_pending' }];
     await applyEmailAfterCall(fakeSupabase(tables), 'call-1', parsed());
     expect(sendMail).toHaveBeenCalledTimes(1);
+    expect(tables.campaign_leads[0]).toMatchObject({ status: 'completed', final_disposition: 'APPLY_LINK_SENT' });
     expect(tables.apply_link_emails[0]).toMatchObject({ status: 'sent', recipient_email: 'sam@example.com' });
   });
 

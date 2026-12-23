@@ -230,6 +230,15 @@ export async function applyEmailAfterCall(supabase: Supabase, callId: string, pa
   const outcome = await sendApplyLinkEmailForCall(supabase, { id: call.id, organization_id: call.organization_id, lead_id: leadId }, null, {
     scriptCompleted: true,
   });
+  if (outcome === 'sent' || outcome === 'already_sent') {
+    // Conversation completed and the link is out: never auto-redial this
+    // lead (a pending retry or a later campaign pass is cancelled).
+    await supabase
+      .from('campaign_leads')
+      .update({ status: 'completed', final_disposition: 'APPLY_LINK_SENT', next_eligible_at: null })
+      .eq('lead_id', leadId)
+      .in('status', ['pending', 'retry_pending', 'failed', 'skipped']);
+  }
   // eslint-disable-next-line no-console
   console.log(`apply link email for call ${callId} (${call.direction}): ${outcome}`);
 }

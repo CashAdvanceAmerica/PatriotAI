@@ -16,7 +16,12 @@ function seed() {
   lead('dnc', 'Hung Up', { is_dnc: true });
   lead('oncall', 'Voicemail');
   lead('otherorg', 'Voicemail', { organization_id: 'org-2' });
-  for (const id of ['vm', 'connected', 'noanswer', 'disconnected', 'notinservice', 'notinterested', 'dnc', 'oncall', 'otherorg']) {
+  lead('linksent', 'Call Connected');
+  t.apply_link_emails = [
+    { id: 'e1', organization_id: 'org-1', lead_id: 'linksent', status: 'sent' },
+    { id: 'e2', organization_id: 'org-1', lead_id: 'connected', status: 'failed' },
+  ];
+  for (const id of ['vm', 'connected', 'noanswer', 'disconnected', 'notinservice', 'notinterested', 'dnc', 'oncall', 'otherorg', 'linksent']) {
     t.campaign_leads.push({ id: `cl-${id}`, campaign_id: 'camp-1', lead_id: id, status: 'completed', attempt_count: 2, next_eligible_at: '2026-10-07T00:00:00Z', final_disposition: 'X' });
   }
   t.calls.push({ id: 'call-1', lead_id: 'oncall', status: 'in_progress', organization_id: 'org-1' });
@@ -39,9 +44,9 @@ describe('resetLeads', () => {
   it('makes allowed leads fresh in their campaigns and skips the rest', async () => {
     const fake = seed();
     const t = fake.tables as any;
-    const ids = ['vm', 'connected', 'noanswer', 'disconnected', 'notinservice', 'notinterested', 'dnc', 'oncall', 'otherorg'];
+    const ids = ['vm', 'connected', 'noanswer', 'disconnected', 'notinservice', 'notinterested', 'dnc', 'oncall', 'otherorg', 'linksent'];
     const result = await resetLeads(fake.supabase as any, 'org-1', ids);
-    expect(result).toEqual({ reset: 3, skipped_excluded: 4, skipped_on_call: 1, campaign_entries_reset: 3 });
+    expect(result).toEqual({ reset: 3, skipped_excluded: 4, skipped_link_sent: 1, skipped_on_call: 1, campaign_entries_reset: 3 });
 
     const cl = (id: string) => t.campaign_leads.find((r: any) => r.lead_id === id);
     for (const id of ['vm', 'connected', 'noanswer']) {
@@ -50,7 +55,7 @@ describe('resetLeads', () => {
       // Their last outcome stays on record.
       expect(t.leads.find((l: any) => l.id === id).last_disposition).not.toBeNull();
     }
-    for (const id of ['disconnected', 'notinservice', 'notinterested', 'dnc', 'oncall', 'otherorg']) {
+    for (const id of ['disconnected', 'notinservice', 'notinterested', 'dnc', 'oncall', 'otherorg', 'linksent']) {
       expect(cl(id)).toMatchObject({ status: 'completed', attempt_count: 2 });
     }
   });

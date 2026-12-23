@@ -2,7 +2,8 @@
  * Reset leads for another round of dialing, per request: from Leads / Lead
  * Lists, reset a few selected leads, all of them, or a filtered set (e.g.
  * only Voicemail or Call Connected) - never Disconnected, Not in Service,
- * DNC or Not Interested, and never a lead that is on a call right now.
+ * DNC or Not Interested, never a lead that completed the conversation and
+ * was sent the apply link, and never a lead that is on a call right now.
  *
  * A reset lead is fresh again in every campaign it is attached to
  * (campaign_leads back to pending, attempts 0, no wait) and shows as NEW;
@@ -54,6 +55,8 @@ export function resetBlocker(lead: ResetLeadRow): ResetSkipReason | null {
 export interface ResetLeadsResult {
   reset: number;
   skipped_excluded: number;
+  /** Completed the conversation and were sent the apply link. */
+  skipped_link_sent: number;
   skipped_on_call: number;
   campaign_entries_reset: number;
 }
@@ -71,15 +74,26 @@ export async function resetLeads(supabase: Supabase, orgId: string, leadIds: str
     else allowed.push(lead.id);
   }
 
+  // Completed the script and got the apply link: done, never redialed.
+  const linkSent = new Set(
+    (
+      await selectInBatches<{ lead_id: string }>(
+        (batch) => supabase.from('apply_link_emails').select('lead_id').eq('organization_id', orgId).eq('status', 'sent').in('lead_id', batch),
+        allowed,
+      )
+    ).map((r) => r.lead_id),
+  );
+  const notSent = allowed.filter((id) => !linkSent.has(id));
+
   const onCall = new Set(
     (
       await selectInBatches<{ lead_id: string }>(
         (batch) => supabase.from('calls').select('lead_id').in('lead_id', batch).in('status', ACTIVE_CALL_STATUSES),
-        allowed,
+        notSent,
       )
     ).map((c) => c.lead_id),
   );
-  const toReset = allowed.filter((id) => !onCall.has(id));
+  const toReset = notSent.filter((id) => !onCall.has(id));
 
   let campaignEntries = 0;
   for (const batch of chunkArray(toReset, ID_QUERY_BATCH_SIZE)) {
@@ -96,5 +110,5 @@ export async function resetLeads(supabase: Supabase, orgId: string, leadIds: str
     if (leadError) throw leadError;
   }
 
-  return { reset: toReset.length, skipped_excluded: skippedExcluded, skipped_on_call: onCall.size, campaign_entries_reset: campaignEntries };
+  return { reset: toReset.length, skipped_excluded: skippedExcluded, skipped_link_sent: linkSent.size, skipped_on_call: onCall.size, campaign_entries_reset: campaignEntries };
 }

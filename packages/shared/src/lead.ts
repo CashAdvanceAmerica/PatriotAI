@@ -193,6 +193,8 @@ export const NEVER_RESET_OUTCOMES: readonly string[] = ['Disconnected', 'Not in 
 export interface LeadResetResult {
   reset: number;
   skipped_excluded: number;
+  /** Completed the conversation and were sent the apply link. */
+  skipped_link_sent?: number;
   skipped_on_call: number;
   campaign_entries_reset: number;
 }
