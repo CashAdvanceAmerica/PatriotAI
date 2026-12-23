@@ -356,18 +356,23 @@ export async function processCallArtifacts(callId: string): Promise<void> {
   }
 
   const transcriptReady = await ingestTranscript(supabase, call, artifacts);
-  await ingestRecording(supabase, call, artifacts);
 
   if (transcriptReady) {
-    // Fire-and-forget, same async pattern as this module's own caller -
-    // a summary failure (or no LLM configured) never blocks/fails
-    // transcript or recording ingestion, which have already committed.
+    // Fire-and-forget, started before the recording download (which can
+    // retry for ~20s) so the summary - and the apply email that follows
+    // it - goes out right after the call. A summary failure (or no LLM
+    // configured) never blocks/fails transcript or recording ingestion.
     setImmediate(() => {
       generateCallSummary(callId).catch((err) => {
         // eslint-disable-next-line no-console
         console.error('generateCallSummary failed for call', callId, err);
       });
     });
+  }
+
+  await ingestRecording(supabase, call, artifacts);
+
+  if (transcriptReady) {
 
     // Phase 11: AI call evaluator + improvement mining (spec sections
     // 24/49/86). Also fire-and-forget, and deliberately independent of

@@ -35,6 +35,7 @@ const SUMMARY_SYSTEM_PROMPT = `You analyze a phone call transcript between an AI
   "questions": ["question the caller asked, if any", "..."],
   "next_action": "a short recommended next action, or null",
   "outcome": "a short label for how the call ended, or null",
+  "customer_name": "the caller's own full name as they gave it, or null",
   "customer_email": "the email address the caller gave for themselves, or null",
   "script_completed": true or false
 }
@@ -50,6 +51,7 @@ export interface ParsedCallSummary {
   questions: string[] | null;
   next_action: string | null;
   outcome: string | null;
+  customer_name: string | null;
   customer_email: string | null;
   /** The caller went through the script to the application-link step. */
   script_completed: boolean;
@@ -88,6 +90,7 @@ export function parseSummaryResponse(raw: string): ParsedCallSummary {
     questions: toNullableStringArray(parsed.questions),
     next_action: toNullableString(parsed.next_action),
     outcome: toNullableString(parsed.outcome),
+    customer_name: toNullableString(parsed.customer_name)?.trim().slice(0, 120) ?? null,
     customer_email: toEmail(parsed.customer_email),
     script_completed: parsed.script_completed === true,
   };
@@ -169,41 +172,103 @@ export function reachedApplyStep(aiLines: string[]): boolean {
   return aiLines.some((l) => APPLY_STEP.test(l));
 }
 
-/** The apply email is sent only once the script was completed: the summary
- * says the caller went through the conversation and agreed to the next step,
- * and the agent actually reached the application-link step. Short calls,
- * screeners, voicemails and "not interested" calls were getting it whenever
- * they were marked Call Connected (53 of 55 sent by 23 Dec). An email the
- * caller gave is saved to a lead that has none either way; an email already
- * on the lead is never overwritten. */
-async function applyEmailAfterCall(supabase: Supabase, callId: string, parsed: ParsedCallSummary): Promise<void> {
-  const { data: call } = await supabase.from('calls').select('id, organization_id, lead_id').eq('id', callId).maybeSingle();
-  if (!call?.lead_id) return;
+/** The apply email goes out right after the call (inbound or outbound) once
+ * the script was completed: the summary says the caller went through the
+ * conversation and agreed to the next step, and the agent actually said the
+ * application link will be emailed. Short calls, screeners, voicemails and
+ * "not interested" calls never get it (53 of 55 did by 23 Dec, when any Call
+ * Connected call sent it).
+ * - The email the caller gave on the call is saved to the lead. On a
+ *   completed script it is the one used, even over an older imported address
+ *   (kept in custom_fields.previous_email).
+ * - An inbound caller who isn't a lead yet becomes one (by phone number), so
+ *   they can be sent the link too. */
+export async function applyEmailAfterCall(supabase: Supabase, callId: string, parsed: ParsedCallSummary): Promise<void> {
+  const { data: call } = await supabase
+    .from('calls')
+    .select('id, organization_id, lead_id, direction, customer_number')
+    .eq('id', callId)
+    .maybeSingle();
+  if (!call) return;
+
+  const { data: aiSegments } = await supabase.from('call_transcript_segments').select('text').eq('call_id', callId).eq('speaker', 'ai');
+  const reached = reachedApplyStep(((aiSegments ?? []) as Array<{ text: string }>).map((s) => s.text ?? ''));
+  const completed = parsed.script_completed && reached;
+
+  let leadId = call.lead_id as string | null;
+  if (!leadId && completed && call.direction === 'inbound') {
+    leadId = await leadForInboundCaller(supabase, call, parsed);
+  }
+  if (!leadId) {
+    // eslint-disable-next-line no-console
+    if (completed) console.log(`apply link email for call ${callId}: no_lead`);
+    return;
+  }
 
   if (parsed.customer_email) {
-    const { data: lead } = await supabase.from('leads').select('id, email, custom_fields').eq('id', call.lead_id).maybeSingle();
-    if (lead && !(lead.email as string | null)?.trim()) {
-      const { error } = await supabase
-        .from('leads')
-        .update({ email: parsed.customer_email, custom_fields: { ...((lead.custom_fields as Record<string, unknown>) ?? {}), email_source: 'call_transcript', email_source_call_id: callId } })
-        .eq('id', lead.id)
-        // Only while still empty (imports store a missing email as '').
-        .or('email.is.null,email.eq.');
+    const { data: lead } = await supabase.from('leads').select('id, email, custom_fields').eq('id', leadId).maybeSingle();
+    const current = ((lead?.email as string | null) ?? '').trim().toLowerCase();
+    if (lead && current !== parsed.customer_email && (!current || completed)) {
+      const fields = { ...((lead.custom_fields as Record<string, unknown>) ?? {}), email_source: 'call_transcript', email_source_call_id: callId };
+      if (current) (fields as Record<string, unknown>).previous_email = current;
+      let q = supabase.from('leads').update({ email: parsed.customer_email, custom_fields: fields }).eq('id', lead.id);
+      // Not completed: only fill an empty address (imports store a missing email as '').
+      if (!current) q = q.or('email.is.null,email.eq.');
+      const { error } = await q;
       if (error) throw error;
     }
   }
 
-  const { data: aiSegments } = await supabase.from('call_transcript_segments').select('text').eq('call_id', callId).eq('speaker', 'ai');
-  const reached = reachedApplyStep(((aiSegments ?? []) as Array<{ text: string }>).map((s) => s.text ?? ''));
-  if (!parsed.script_completed || !reached) {
+  if (!completed) {
     // eslint-disable-next-line no-console
     console.log(`apply link email for call ${callId}: script_not_completed (summary=${parsed.script_completed}, apply_step=${reached})`);
     return;
   }
 
-  const { data: assigned } = await supabase.from('call_dispositions').select('dispositions(code)').eq('call_id', callId).maybeSingle();
-  const code = ((assigned as { dispositions?: { code?: string } | null } | null)?.dispositions?.code ?? null) as string | null;
-  const outcome = await sendApplyLinkEmailForCall(supabase, { id: call.id, organization_id: call.organization_id, lead_id: call.lead_id }, code);
+  const outcome = await sendApplyLinkEmailForCall(supabase, { id: call.id, organization_id: call.organization_id, lead_id: leadId }, null, {
+    scriptCompleted: true,
+  });
   // eslint-disable-next-line no-console
-  console.log(`apply link email for call ${callId}: ${outcome}`);
+  console.log(`apply link email for call ${callId} (${call.direction}): ${outcome}`);
+}
+
+/** Finds (by phone number) or creates the lead for an inbound caller who
+ * completed the script, and links the call to it. */
+async function leadForInboundCaller(
+  supabase: Supabase,
+  call: { id: string; organization_id: string; customer_number: string | null },
+  parsed: ParsedCallSummary,
+): Promise<string | null> {
+  const phone = (call.customer_number ?? '').trim();
+  if (!/^\+[1-9]\d{6,14}$/.test(phone)) return null;
+  const { data: existing } = await supabase
+    .from('leads')
+    .select('id')
+    .eq('organization_id', call.organization_id)
+    .eq('phone_normalized', phone)
+    .limit(1)
+    .maybeSingle();
+  let leadId = (existing?.id as string | undefined) ?? null;
+  if (!leadId) {
+    const [first, ...rest] = (parsed.customer_name ?? '').split(/\s+/).filter(Boolean);
+    const { data: created, error } = await supabase
+      .from('leads')
+      .insert({
+        organization_id: call.organization_id,
+        lead_list_id: null,
+        first_name: first ?? '',
+        last_name: rest.join(' '),
+        email: parsed.customer_email ?? '',
+        phone_original: phone,
+        phone_normalized: phone,
+        status: 'CONNECTED',
+        custom_fields: { source: 'inbound_call', source_call_id: call.id },
+      })
+      .select('id')
+      .single();
+    if (error) throw error;
+    leadId = created.id as string;
+  }
+  await supabase.from('calls').update({ lead_id: leadId }).eq('id', call.id).is('lead_id', null);
+  return leadId;
 }

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderApplyEmail, sendApplyLinkEmailForCall } from './applyLinkEmail.js';
 import { __setSmtpTransportForTests } from './smtpProvider.js';
+import { applyEmailAfterCall, type ParsedCallSummary } from './generateCallSummary.js';
 
 type Row = Record<string, unknown>;
 
@@ -17,6 +18,7 @@ function fakeSupabase(tables: Record<string, Row[]>) {
       select: () => builder,
       eq: (col: string, val: unknown) => (filters.push((r) => r[col] === val), builder),
       or: () => builder,
+      is: (col: string, val: unknown) => (filters.push((r) => (r[col] ?? null) === val), builder),
       limit: () => builder,
       insert: (row: Row) => {
         mode = 'insert';
@@ -43,7 +45,10 @@ function fakeSupabase(tables: Record<string, Row[]>) {
       },
       single: async () => builder.run(),
       maybeSingle: async () => builder.run(),
-      then: (resolve: (v: unknown) => void) => resolve(builder.run()),
+      then: (resolve: (v: unknown) => void) => {
+        if (mode !== 'select') return resolve(builder.run());
+        resolve({ data: rows.filter((r) => filters.every((f) => f(r))), error: null });
+      },
     };
     return builder;
   }
@@ -137,5 +142,77 @@ describe('sendApplyLinkEmailForCall', () => {
     vi.stubEnv('APPLY_EMAIL_ENABLED', 'false');
     expect(await sendApplyLinkEmailForCall(fakeSupabase(tables), call, 'CALL_CONNECTED')).toBe('disabled');
     vi.unstubAllEnvs();
+  });
+});
+
+describe('apply email right after a completed script (inbound and outbound)', () => {
+  const sendMail = vi.fn();
+  let tables: Record<string, Row[]>;
+  const AI_LINE = { call_id: 'call-1', speaker: 'ai', text: 'Perfect. The secure application link will be sent to your email right after this call.' };
+  const parsed = (over: Partial<ParsedCallSummary> = {}): ParsedCallSummary => ({
+    summary: 's', key_points: [], customer_intent: null, objections: [], questions: [], next_action: null, outcome: null,
+    customer_name: null, customer_email: null, script_completed: true, ...over,
+  });
+
+  beforeEach(() => {
+    sendMail.mockReset().mockResolvedValue({ messageId: 'm1' });
+    __setSmtpTransportForTests({ sendMail } as never);
+    tables = {
+      calls: [{ id: 'call-1', organization_id: ORG, lead_id: 'lead-1', direction: 'outbound', customer_number: '+15551230000' }],
+      call_transcript_segments: [AI_LINE],
+      leads: [{ id: 'lead-1', organization_id: ORG, first_name: 'Sam', email: 'sam@example.com', custom_fields: {} }],
+      smtp_settings: [smtpRow],
+      email_suppressions: [],
+      apply_link_emails: [],
+    };
+  });
+  afterEach(() => __setSmtpTransportForTests(null));
+
+  it('sends on a completed outbound call whatever the disposition', async () => {
+    await applyEmailAfterCall(fakeSupabase(tables), 'call-1', parsed());
+    expect(sendMail).toHaveBeenCalledTimes(1);
+    expect(tables.apply_link_emails[0]).toMatchObject({ status: 'sent', recipient_email: 'sam@example.com' });
+  });
+
+  it('does not send when the script was not completed or the agent never said the link is coming', async () => {
+    await applyEmailAfterCall(fakeSupabase(tables), 'call-1', parsed({ script_completed: false }));
+    tables.call_transcript_segments = [{ call_id: 'call-1', speaker: 'ai', text: 'Hi Sam, how are you today?' }];
+    await applyEmailAfterCall(fakeSupabase(tables), 'call-1', parsed());
+    expect(sendMail).not.toHaveBeenCalled();
+  });
+
+  it('uses the email the caller confirmed on the call, keeping the old one', async () => {
+    await applyEmailAfterCall(fakeSupabase(tables), 'call-1', parsed({ customer_email: 'sam.new@gmail.com' }));
+    expect(tables.leads[0].email).toBe('sam.new@gmail.com');
+    expect((tables.leads[0].custom_fields as Row).previous_email).toBe('sam@example.com');
+    expect(tables.apply_link_emails[0].recipient_email).toBe('sam.new@gmail.com');
+  });
+
+  it('sends again when an earlier email went to another address, not to the same one', async () => {
+    tables.apply_link_emails.push({ id: 'e1', organization_id: ORG, lead_id: 'lead-1', status: 'sent', recipient_email: 'sam@example.com', sent_at: new Date().toISOString() });
+    await applyEmailAfterCall(fakeSupabase(tables), 'call-1', parsed());
+    expect(sendMail).not.toHaveBeenCalled();
+    await applyEmailAfterCall(fakeSupabase(tables), 'call-1', parsed({ customer_email: 'sam.new@gmail.com' }));
+    expect(sendMail).toHaveBeenCalledTimes(1);
+    expect(tables.apply_link_emails[0]).toMatchObject({ status: 'sent', recipient_email: 'sam.new@gmail.com' });
+  });
+
+  it('makes an unknown inbound caller a lead and sends them the link', async () => {
+    tables.calls = [{ id: 'call-1', organization_id: ORG, lead_id: null, direction: 'inbound', customer_number: '+15557654321' }];
+    tables.leads = [];
+    await applyEmailAfterCall(fakeSupabase(tables), 'call-1', parsed({ customer_name: 'Maria Lopez', customer_email: 'maria@gmail.com' }));
+    expect(tables.leads).toHaveLength(1);
+    expect(tables.leads[0]).toMatchObject({ first_name: 'Maria', last_name: 'Lopez', email: 'maria@gmail.com', phone_normalized: '+15557654321' });
+    expect(tables.calls[0].lead_id).toBe(tables.leads[0].id);
+    expect(tables.apply_link_emails[0]).toMatchObject({ status: 'sent', recipient_email: 'maria@gmail.com' });
+  });
+
+  it('matches an inbound caller to their existing lead by phone number', async () => {
+    tables.calls = [{ id: 'call-1', organization_id: ORG, lead_id: null, direction: 'inbound', customer_number: '+15551230000' }];
+    tables.leads[0].phone_normalized = '+15551230000';
+    await applyEmailAfterCall(fakeSupabase(tables), 'call-1', parsed());
+    expect(tables.leads).toHaveLength(1);
+    expect(tables.calls[0].lead_id).toBe('lead-1');
+    expect(sendMail).toHaveBeenCalledTimes(1);
   });
 });

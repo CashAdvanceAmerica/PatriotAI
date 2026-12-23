@@ -107,11 +107,18 @@ export async function sendApplyLinkEmailForCall(
   dispositionCode: string | null,
   /** A person chose to send it (lead page button): skips the
    * successful-call check. call.id may then be null. */
-  opts: { manual?: boolean } = {},
+  opts: {
+    manual?: boolean;
+    /** The agent finished the script and said the link is being emailed
+     * (inbound or outbound): sent whatever the disposition is, and again
+     * if the lead's earlier email went to another address or is over a
+     * week old. */
+    scriptCompleted?: boolean;
+  } = {},
 ): Promise<ApplyEmailOutcome> {
   const config = applyEmailConfig();
   if (!config.enabled) return 'disabled';
-  if (!opts.manual && (!dispositionCode || !APPLY_EMAIL_DISPOSITIONS.has(dispositionCode))) return 'not_successful';
+  if (!opts.manual && !opts.scriptCompleted && (!dispositionCode || !APPLY_EMAIL_DISPOSITIONS.has(dispositionCode))) return 'not_successful';
   if (!call.lead_id) return 'no_lead';
 
   const { data: lead } = await supabase
@@ -158,6 +165,28 @@ export async function sendApplyLinkEmailForCall(
       .eq('status', 'failed')
       .select('id')
       .maybeSingle());
+  }
+  if (!claimed && opts.scriptCompleted) {
+    const { data: prev } = await supabase
+      .from('apply_link_emails')
+      .select('id, recipient_email, sent_at, status')
+      .eq('organization_id', call.organization_id)
+      .eq('lead_id', lead.id)
+      .maybeSingle();
+    const weekAgo = Date.now() - 7 * 24 * 3600_000;
+    const stale =
+      prev &&
+      prev.status === 'sent' &&
+      (String(prev.recipient_email ?? '').toLowerCase() !== email.toLowerCase() || !prev.sent_at || new Date(prev.sent_at as string).getTime() < weekAgo);
+    if (stale) {
+      ({ data: claimed } = await supabase
+        .from('apply_link_emails')
+        .update({ status: 'sending', error: null, call_id: call.id, recipient_email: email })
+        .eq('id', prev.id)
+        .eq('status', 'sent')
+        .select('id')
+        .maybeSingle());
+    }
   }
   if (!claimed) return 'already_sent';
 
