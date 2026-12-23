@@ -18,6 +18,24 @@ const updateSelfSchema = z
   });
 
 export async function meRoutes(app: FastifyInstance): Promise<void> {
+  // POST /api/v1/me/sync-email - after the user confirms a login-email
+  // change (Supabase Auth owns the address), copies the new address onto
+  // their users row. Everything else is keyed by user id, so all data stays.
+  app.post('/me/sync-email', { preHandler: authenticate }, async (req) => {
+    const supabase = getSupabaseAdmin();
+    const ctx = req.user!;
+    const { data, error } = await supabase.auth.admin.getUserById(ctx.id);
+    if (error || !data?.user?.email) throw new NotFoundError('User not found.');
+    const email = data.user.email.toLowerCase();
+    const { data: row } = await supabase.from('users').select('email').eq('id', ctx.id).maybeSingle();
+    if (row && String(row.email ?? '').toLowerCase() !== email) {
+      const { error: updateError } = await supabase.from('users').update({ email }).eq('id', ctx.id);
+      if (updateError) throw updateError;
+      return ok({ email, changed: true });
+    }
+    return ok({ email, changed: false });
+  });
+
   app.get('/me', { preHandler: authenticate }, async (req) => {
     const supabase = getSupabaseAdmin();
     const ctx = req.user!;
