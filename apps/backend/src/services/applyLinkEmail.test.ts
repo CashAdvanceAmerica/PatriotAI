@@ -56,11 +56,11 @@ const call = { id: 'call-1', organization_id: ORG, lead_id: 'lead-1' };
 
 describe('renderApplyEmail', () => {
   it('includes the apply link, the greeting and a plain-text version', () => {
-    const { html, text } = renderApplyEmail({ firstName: 'Sam', applyUrl: 'https://www.patriotfinance.site/apply', websiteUrl: 'https://www.patriotfinance.site', logoUrl: 'https://patriotai.patriotfinance.site/email/patriot-finance-logo.png' });
-    expect(html).toContain('src="https://patriotai.patriotfinance.site/email/patriot-finance-logo.png"');
-    expect(html).toContain('href="https://www.patriotfinance.site/apply"');
+    const { html, text } = renderApplyEmail({ firstName: 'Sam', applyUrl: 'https://cashadvanceamerica.site/apply', websiteUrl: 'https://cashadvanceamerica.site', logoUrl: 'https://patriotai.patriotfinance.site/email/cash-advance-america-logo.png' });
+    expect(html).toContain('src="https://patriotai.patriotfinance.site/email/cash-advance-america-logo.png"');
+    expect(html).toContain('href="https://cashadvanceamerica.site/apply"');
     expect(html).toContain('Hi Sam,');
-    expect(text).toContain('https://www.patriotfinance.site/apply');
+    expect(text).toContain('https://cashadvanceamerica.site/apply');
   });
 
   it('escapes the lead name', () => {
@@ -86,14 +86,14 @@ describe('sendApplyLinkEmailForCall', () => {
   });
   afterEach(() => __setSmtpTransportForTests(null));
 
-  it('sends from noreply@patriotfinance.site on a connected call', async () => {
+  it('sends from contact@cashadvanceamerica.site on a connected call', async () => {
     const outcome = await sendApplyLinkEmailForCall(fakeSupabase(tables), call, 'CALL_CONNECTED');
     expect(outcome).toBe('sent');
     expect(sendMail).toHaveBeenCalledTimes(1);
     const mail = sendMail.mock.calls[0][0];
-    expect(mail.from).toBe('"Patriot Finance" <noreply@patriotfinance.site>');
+    expect(mail.from).toBe('"Cash Advance America" <contact@cashadvanceamerica.site>');
     expect(mail.to).toBe('sam@example.com');
-    expect(mail.html).toContain('https://www.patriotfinance.site/apply');
+    expect(mail.html).toContain('https://cashadvanceamerica.site/apply');
     expect(tables.apply_link_emails[0].status).toBe('sent');
   });
 

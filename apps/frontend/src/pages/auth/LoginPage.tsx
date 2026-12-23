@@ -52,7 +52,7 @@ export function LoginPage(): JSX.Element {
   }
 
   return (
-    <AuthLayout title="Sign in" subtitle="Welcome back to PatriotAI.">
+    <AuthLayout title="Sign in" subtitle="Welcome back to Cash Advance America.">
       <form className="space-y-4" onSubmit={handleSubmit}>
         {error && <Alert>{error}</Alert>}
         <div>

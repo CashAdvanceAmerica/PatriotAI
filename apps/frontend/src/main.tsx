@@ -29,7 +29,7 @@ const queryClient = new QueryClient({
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <ErrorBoundary label="PatriotAI">
+    <ErrorBoundary label="Cash Advance America">
       <QueryClientProvider client={queryClient}>
         <BrowserRouter>
           <AuthProvider>

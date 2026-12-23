@@ -51,6 +51,8 @@ export interface SendEmailInput {
   text?: string;
   /** Hidden copies (e.g. the company's own mailbox). */
   bcc?: string[];
+  /** Where replies go. */
+  replyTo?: string;
 }
 
 /**
@@ -111,6 +113,7 @@ export async function sendEmail(settings: SmtpSettingsRow, input: SendEmailInput
       from: settings.from_name ? `"${settings.from_name}" <${settings.from_email}>` : settings.from_email,
       to: input.to,
       ...(input.bcc?.length ? { bcc: input.bcc } : {}),
+      ...(input.replyTo ? { replyTo: input.replyTo } : {}),
       subject: input.subject,
       html: input.html,
       text: input.text,
@@ -129,14 +132,14 @@ export async function sendTestEmail(settings: SmtpSettingsRow, recipient: string
     settings,
     {
       to: recipient,
-      subject: 'PatriotAI SMTP test email',
+      subject: 'Cash Advance America test email',
       html: renderBrandedEmail({
-        title: 'PatriotAI SMTP test email',
+        title: 'Cash Advance America test email',
         bodyHtml:
-          '<p style="margin:0 0 16px 0;">This is a test email from PatriotAI to confirm your SMTP settings are working.</p>' +
+          '<p style="margin:0 0 16px 0;">This is a test email from Cash Advance America to confirm your email settings are working.</p>' +
           '<p style="margin:0;">If you can read this, your email campaigns and follow-up emails will go out with this same header and footer.</p>',
       }),
-      text: `This is a test email from PatriotAI to confirm your SMTP settings are working.\n\n${brandedTextFooter()}`,
+      text: `This is a test email from Cash Advance America to confirm your email settings are working.\n\n${brandedTextFooter()}`,
     },
     encryptionKey,
   );
@@ -171,7 +174,7 @@ async function sendViaResend(settings: SmtpSettingsRow, input: SendEmailInput, e
     res = await (fetchOverride ?? fetch)(RESEND_API_URL, {
       method: 'POST',
       headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ from, to: [input.to], ...(input.bcc?.length ? { bcc: input.bcc } : {}), subject: input.subject, html: input.html, ...(input.text ? { text: input.text } : {}) }),
+      body: JSON.stringify({ from, to: [input.to], ...(input.bcc?.length ? { bcc: input.bcc } : {}), ...(input.replyTo ? { reply_to: input.replyTo } : {}), subject: input.subject, html: input.html, ...(input.text ? { text: input.text } : {}) }),
       signal: AbortSignal.timeout(20_000),
     });
   } catch (err) {

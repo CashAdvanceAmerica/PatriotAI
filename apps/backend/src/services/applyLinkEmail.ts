@@ -3,7 +3,7 @@
  * conversation (disposition CALL_CONNECTED or TRANSFERRED).
  *
  * - Sent through the organization's own SMTP settings (Settings > Email),
- *   but always from APPLY_EMAIL_FROM (default noreply@patriotfinance.site),
+ *   but always from APPLY_EMAIL_FROM (default contact@cashadvanceamerica.site),
  *   so the SMTP account must be allowed to send as that address.
  * - At most once per lead: apply_link_emails has a unique (org, lead) index,
  *   and the row is claimed before sending, so concurrent calls can't
@@ -24,16 +24,16 @@ export const APPLY_EMAIL_DISPOSITIONS = new Set(['CALL_CONNECTED', 'TRANSFERRED'
 export function applyEmailConfig() {
   return {
     enabled: (process.env.APPLY_EMAIL_ENABLED ?? 'true').toLowerCase() !== 'false',
-    applyUrl: process.env.APPLY_LINK_URL || 'https://www.patriotfinance.site/apply',
-    fromEmail: process.env.APPLY_EMAIL_FROM || 'noreply@patriotfinance.site',
-    fromName: process.env.APPLY_EMAIL_FROM_NAME || 'Patriot Finance',
+    applyUrl: process.env.APPLY_LINK_URL || 'https://cashadvanceamerica.site/apply',
+    fromEmail: process.env.APPLY_EMAIL_FROM || 'contact@cashadvanceamerica.site',
+    fromName: process.env.APPLY_EMAIL_FROM_NAME || 'Cash Advance America',
     // Hidden copy of every apply email, e.g. the company's own mailbox
     // (comma-separated). Empty = no copy.
     bcc: (process.env.APPLY_EMAIL_BCC ?? '')
       .split(',')
       .map((s) => s.trim())
       .filter((s) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s)),
-    subject: process.env.APPLY_EMAIL_SUBJECT || 'Your next step with Patriot Finance: apply online',
+    subject: process.env.APPLY_EMAIL_SUBJECT || 'Your next step with Cash Advance America: apply online',
     websiteUrl: emailBrand().websiteUrl,
     logoUrl: emailBrand().logoUrl,
   };
@@ -49,7 +49,7 @@ export function renderApplyEmail(input: { firstName?: string | null; applyUrl: s
   const greeting = name ? `Hi ${escapeHtml(name)},` : 'Hello,';
   const greetingText = name ? `Hi ${name},` : 'Hello,';
   const url = escapeHtml(input.applyUrl);
-  const note = `You're receiving this email because you spoke with ${brand.companyName}. This mailbox isn't monitored, so please don't reply. Questions? Write to ${brand.contactEmail}.`;
+  const note = `You're receiving this email because you spoke with ${brand.companyName}. Questions? Just reply to this email or write to ${brand.contactEmail}.`;
 
   const bodyHtml = `            <p style="margin:0 0 16px 0;">${greeting}</p>
             <p style="margin:0 0 16px 0;">Thank you for taking the time to speak with us today. As promised, here is the link to start your application with ${escapeHtml(brand.companyName)}.</p>
@@ -174,7 +174,7 @@ export async function sendApplyLinkEmailForCall(
   };
 
   try {
-    await sendEmail(settings, { to: email, bcc: config.bcc.filter((b) => b.toLowerCase() !== email.toLowerCase()), subject: config.subject, html, text });
+    await sendEmail(settings, { to: email, replyTo: emailBrand().contactEmail, bcc: config.bcc.filter((b) => b.toLowerCase() !== email.toLowerCase()), subject: config.subject, html, text });
     await supabase
       .from('apply_link_emails')
       .update({ status: 'sent', sent_at: new Date().toISOString() })

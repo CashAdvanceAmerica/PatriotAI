@@ -115,7 +115,7 @@ function DeleteNumberButton({ number }: { number: PhoneNumber }): JSX.Element {
       <div className="space-y-1">
         {number.provider_key !== 'byon' && (
           <p className="max-w-[14rem] text-xs text-ink-500">
-            This removes {number.phone_number} from PatriotAI only - it will NOT be released from your{' '}
+            This removes {number.phone_number} from Cash Advance America only - it will NOT be released from your{' '}
             {TELEPHONY_PROVIDER_LABELS[number.provider_key]} account.
           </p>
         )}

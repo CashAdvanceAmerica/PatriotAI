@@ -1,6 +1,6 @@
 /** @type {import('tailwindcss').Config} */
-// Brand palette taken from the Patriot Finance logo (patriotfinance.site):
-// navy #07152F, royal blue #12346B, patriot red #C9263A, gold #D9B56D.
+// Brand palette from the Cash Advance America website (cashadvanceamerica.site,
+// app/globals.css): navy #0a1a40, royal #14356e/#2c62be, red #c8102e, gold #d6a63e/#b5801d.
 export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
   theme: {
@@ -8,17 +8,17 @@ export default {
       colors: {
         // Logo gold. 500 is the brand gold used for highlights/active states.
         gold: {
-          DEFAULT: '#D9B56D',
-          50: '#FCF8EF',
-          100: '#F7EEDA',
-          200: '#EFDDB5',
-          300: '#E8CD93',
-          400: '#E0C181',
-          500: '#D9B56D',
-          600: '#C49A47',
-          700: '#A17A2F',
-          800: '#7A5C24',
-          900: '#5A4419',
+          DEFAULT: '#D6A63E',
+          50: '#FCF7EC',
+          100: '#F8ECCF',
+          200: '#F0D89F',
+          300: '#E6C26E',
+          400: '#DDB052',
+          500: '#D6A63E',
+          600: '#B5801D',
+          700: '#8A5F12',
+          800: '#6A4810',
+          900: '#4D350C',
         },
         // Navy-tinted neutrals: the whole app's greys now lean toward the
         // logo's navy, and the darkest steps ARE the logo navy/royal blue.
@@ -31,26 +31,27 @@ export default {
           500: '#5D6B89',
           600: '#3F4D6B',
           700: '#25375A',
-          800: '#0B1F45',
-          900: '#07152F',
+          800: '#0F2555',
+          900: '#0A1A40',
         },
         // Logo red, used for danger/error states.
         red: {
           50: '#FDF2F3',
-          100: '#FBE3E6',
-          200: '#F6C3CA',
-          500: '#E03A4F',
-          600: '#C9263A',
-          700: '#A81C2F',
-          800: '#87172A',
+          100: '#FCE4E7',
+          200: '#F8C3CA',
+          500: '#E11D34',
+          600: '#C8102E',
+          700: '#9A0C22',
+          800: '#6D0818',
         },
         navy: {
-          900: '#07152F',
-          950: '#040D1F',
+          800: '#0F2555',
+          900: '#0A1A40',
+          950: '#050F28',
         },
         royal: {
-          500: '#2A5BB0',
-          700: '#12346B',
+          500: '#2C62BE',
+          700: '#14356E',
         },
       },
       fontFamily: {

@@ -51,7 +51,7 @@ export function SignupPage(): JSX.Element {
   }
 
   return (
-    <AuthLayout title="Create your organization" subtitle="Set up PatriotAI for your team.">
+    <AuthLayout title="Create your organization" subtitle="Set up Cash Advance America for your team.">
       <form className="space-y-4" onSubmit={handleSubmit}>
         {error && <Alert>{error}</Alert>}
         <div>

@@ -76,7 +76,7 @@ export class ErrorBoundary extends Component<Props, State> {
         // one-off race with an in-flight deploy.
         return (
           <Card className="mt-4 border-gold-200 bg-gold-50">
-            <p className="text-sm font-medium text-ink-900">A new version of PatriotAI was just released.</p>
+            <p className="text-sm font-medium text-ink-900">A new version of Cash Advance America was just released.</p>
             <p className="mt-1 text-xs text-ink-600">Reload the page to pick it up.</p>
             <Button variant="secondary" className="mt-3" onClick={() => window.location.reload()}>
               Reload page

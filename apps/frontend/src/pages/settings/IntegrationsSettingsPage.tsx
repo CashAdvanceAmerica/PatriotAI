@@ -114,7 +114,7 @@ function SmtpCard(): JSX.Element {
             </select>
             {isResend ? (
               <p className="mt-1 text-xs text-ink-500">
-                Create an API key at resend.com/api-keys and verify your sending domain (e.g. patriotfinance.site) at resend.com/domains.
+                Create an API key at resend.com/api-keys and verify your sending domain (e.g. cashadvanceamerica.site) at resend.com/domains.
               </p>
             ) : (
               <p className="mt-1 text-xs text-ink-500">Note: Railway blocks outbound SMTP outside its Pro plan, so SMTP sends time out there.</p>
@@ -173,7 +173,7 @@ function SmtpCard(): JSX.Element {
             </div>
             <div>
               <Label htmlFor="smtp-from-email">From email</Label>
-              <Input id="smtp-from-email" placeholder={settings?.from_email ?? 'noreply@patriotfinance.site'} value={fromEmail} onChange={(e) => setFromEmail(e.target.value)} onFocus={loadFromSettings} />
+              <Input id="smtp-from-email" placeholder={settings?.from_email ?? 'contact@cashadvanceamerica.site'} value={fromEmail} onChange={(e) => setFromEmail(e.target.value)} onFocus={loadFromSettings} />
             </div>
           </div>
           <Button variant="secondary" disabled={save.isPending} onClick={handleSave}>

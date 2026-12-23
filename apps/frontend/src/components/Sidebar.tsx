@@ -27,9 +27,9 @@ export function Sidebar(): JSX.Element {
   return (
     <aside className="flex h-full w-64 flex-shrink-0 flex-col border-r border-white/10 bg-gradient-to-b from-navy-900 to-navy-950 text-white">
       <div className="flex items-center gap-2.5 border-b border-white/10 px-5 py-5">
-        <img src="/logo-icon.svg" alt="" width={36} height={30} className="h-[30px] w-9" />
+        <img src="/logo-icon.svg" alt="" width={36} height={36} className="h-9 w-9 rounded-lg" />
         <span className="text-base font-semibold tracking-tight text-white">
-          Patriot<span className="text-gold-500">AI</span>
+          Cash Advance <span className="text-gold-500">America</span>
         </span>
       </div>
 

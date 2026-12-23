@@ -13,9 +13,9 @@ export function AuthLayout({
     <div className="flex min-h-screen items-center justify-center bg-gradient-to-b from-navy-900 to-navy-950 px-4 py-12">
       <div className="w-full max-w-md">
         <div className="mb-8 flex items-center justify-center gap-2">
-          <img src="/logo-icon.svg" alt="" width={48} height={40} className="h-10 w-12" />
+          <img src="/logo-icon.svg" alt="" width={44} height={44} className="h-11 w-11 rounded-xl" />
           <span className="text-xl font-semibold tracking-tight text-white">
-            Patriot<span className="text-gold-500">AI</span>
+            Cash Advance <span className="text-gold-500">America</span>
           </span>
         </div>
         <div className="rounded-lg border-t-4 border-gold-500 bg-white p-8 shadow-xl">

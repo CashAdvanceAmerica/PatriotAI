@@ -9,12 +9,12 @@ afterEach(() => {
 describe('renderBrandedEmail', () => {
   it('has the logo header and the site contact footer', () => {
     const html = renderBrandedEmail({ title: 'T', bodyHtml: '<p>Body</p>' });
-    expect(html).toContain('src="https://patriotai.patriotfinance.site/email/patriot-finance-logo.png"');
-    expect(html).toContain('mailto:contact@patriotfinance.site');
-    expect(html).toContain('www.patriotfinance.site');
-    expect(html).toContain('Patriot Finance');
+    expect(html).toContain('src="https://patriotai.patriotfinance.site/email/cash-advance-america-logo.png"');
+    expect(html).toContain('mailto:contact@cashadvanceamerica.site');
+    expect(html).toContain('cashadvanceamerica.site');
+    expect(html).toContain('Cash Advance America');
     expect(html).toContain('<p>Body</p>');
-    expect(html).not.toContain('tel:');
+    expect(html).toContain('tel:+18563697859');
   });
 
   it('shows phone and address once configured, escaped', () => {
@@ -33,7 +33,7 @@ describe('brandCampaignEmail', () => {
     expect(out.html.match(/<html/g)?.length).toBe(1);
     expect(out.html).toContain('<p>Hello <a href="https://a.b">there</a></p>');
     expect(out.text).toContain('Hello there (https://a.b)');
-    expect(out.text).toContain('contact@patriotfinance.site');
+    expect(out.text).toContain('contact@cashadvanceamerica.site');
   });
 
   it('keeps fragments as is', () => {
