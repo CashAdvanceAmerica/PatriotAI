@@ -57,6 +57,7 @@ interface Tables {
   campaigns: Row[];
   campaign_versions: Row[];
   campaign_leads: Row[];
+  apply_link_emails: Row[];
   campaign_lead_skip_log: Row[];
   campaign_settings: Row[];
   dialing_settings: Row[];
@@ -127,6 +128,7 @@ export function createFakeSupabase() {
     campaigns: [],
     campaign_versions: [],
     campaign_leads: [],
+    apply_link_emails: [],
     campaign_lead_skip_log: [],
     campaign_settings: [],
     dialing_settings: [],

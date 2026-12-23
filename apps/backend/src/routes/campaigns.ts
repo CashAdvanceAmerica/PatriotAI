@@ -17,7 +17,7 @@ import {
   updateConcurrencySchema,
 } from '../schemas/campaigns.js';
 import { writeAuditLog } from '../lib/audit.js';
-import { AUDIT_ACTIONS, type CampaignCallingRulesSnapshot, type CampaignDispositionRulesSnapshot } from '@patriotai/shared';
+import { AUDIT_ACTIONS, type CampaignCallingRulesSnapshot, type CampaignDispositionRulesSnapshot, type CampaignOutcomeCounts } from '@patriotai/shared';
 import { runCampaignPreflight } from '../services/campaignPreflight.js';
 import { decideRotation } from '../services/campaignRotate.js';
 import { chunkArray } from '../lib/arrayChunk.js';
@@ -116,6 +116,77 @@ function buildCampaignCounts(statusCounts: Record<string, number>, activeCalls: 
   };
 }
 
+/** Outcome breakdown per campaign, from each lead's last disposition (the
+ * status counts alone lump every finished lead - voicemails, hang-ups,
+ * dead numbers - together as "completed"). */
+const CONNECTED_CODES = new Set(['CALL_CONNECTED', 'TRANSFERRED', 'CALL_DISCONNECTED_IN_TRANSFER', 'APPLY_LINK_SENT']);
+async function computeOutcomeCounts(supabase: Supabase, campaignIds: string[]): Promise<Map<string, CampaignOutcomeCounts>> {
+  const out = new Map<string, CampaignOutcomeCounts>();
+  for (const id of campaignIds) {
+    out.set(id, { connected: 0, link_sent: 0, voicemail: 0, no_answer: 0, hung_up: 0, disconnected: 0, not_interested: 0, dnc: 0, needs_redial: 0, waiting_cooldown: 0, ready_now: 0, next_due_at: null });
+  }
+  if (campaignIds.length === 0) return out;
+  type Row = { campaign_id: string; lead_id: string; status: string; final_disposition: string | null; next_eligible_at: string | null };
+  const rows: Row[] = [];
+  for (let from = 0; ; from += PAGE_ROWS) {
+    // eslint-disable-next-line no-await-in-loop
+    const { data, error } = await supabase
+      .from('campaign_leads')
+      .select('campaign_id, lead_id, status, final_disposition, next_eligible_at')
+      .in('campaign_id', campaignIds)
+      .order('id', { ascending: true })
+      .range(from, from + PAGE_ROWS - 1);
+    if (error) throw error;
+    rows.push(...((data ?? []) as Row[]));
+    if (!data || data.length < PAGE_ROWS) break;
+  }
+  // One row per lead ever emailed (unique per org+lead) - read them by the
+  // campaigns' organization rather than passing every lead id in the URL.
+  const { data: orgRow } = await supabase.from('campaigns').select('organization_id').eq('id', campaignIds[0]).maybeSingle();
+  const sentLeads = new Set<string>();
+  for (let from = 0; orgRow; from += PAGE_ROWS) {
+    // eslint-disable-next-line no-await-in-loop
+    const { data: sent, error: sentError } = await supabase
+      .from('apply_link_emails')
+      .select('lead_id')
+      .eq('organization_id', orgRow.organization_id)
+      .eq('status', 'sent')
+      .order('id', { ascending: true })
+      .range(from, from + PAGE_ROWS - 1);
+    if (sentError) throw sentError;
+    for (const r of (sent ?? []) as { lead_id: string }[]) sentLeads.add(r.lead_id);
+    if (!sent || sent.length < PAGE_ROWS) break;
+  }
+  const now = Date.now();
+  for (const r of rows) {
+    const o = out.get(r.campaign_id);
+    if (!o) continue;
+    if (sentLeads.has(r.lead_id)) o.link_sent += 1;
+    if (r.status === 'dnc') {
+      o.dnc += 1;
+      continue;
+    }
+    if (r.status === 'pending' || r.status === 'retry_pending') {
+      o.needs_redial += 1;
+      const due = r.next_eligible_at ? new Date(r.next_eligible_at).getTime() : 0;
+      if (due > now) {
+        o.waiting_cooldown += 1;
+        if (!o.next_due_at || r.next_eligible_at! < o.next_due_at) o.next_due_at = r.next_eligible_at;
+      } else o.ready_now += 1;
+      continue;
+    }
+    const code = (r.final_disposition ?? '').toUpperCase();
+    if (CONNECTED_CODES.has(code)) o.connected += 1;
+    else if (code === 'VOICEMAIL' || code === 'ANSWERING_MACHINE') o.voicemail += 1;
+    else if (code === 'NO_ANSWER' || code === 'BUSY') o.no_answer += 1;
+    else if (code === 'HUNG_UP') o.hung_up += 1;
+    else if (code === 'DISCONNECTED' || code === 'NOT_IN_SERVICE') o.disconnected += 1;
+    else if (code.includes('NOT_INTERESTED')) o.not_interested += 1;
+    else if (code === 'DNC') o.dnc += 1;
+  }
+  return out;
+}
+
 // Performance: this used to be 12 separate COUNT queries (one per
 // CAMPAIGN_LEAD_STATUSES entry) plus 2 more sequential ones (total,
 // active_calls) - 14 round trips just to render one campaign card. Now a
@@ -140,7 +211,8 @@ async function computeCampaignCounts(supabase: Supabase, campaignId: string) {
   for (const row of (statusCounts ?? []) as { status: string; count: number }[]) {
     counts[row.status] = Number(row.count);
   }
-  return buildCampaignCounts(counts, activeCalls ?? 0);
+  const outcomes = (await computeOutcomeCounts(supabase, [campaignId])).get(campaignId);
+  return { ...buildCampaignCounts(counts, activeCalls ?? 0), outcomes };
 }
 
 // Performance fix (this page's actual slowness): GET /campaigns still
@@ -153,8 +225,8 @@ async function computeCampaignCounts(supabase: Supabase, campaignId: string) {
 async function computeCampaignCountsBulk(
   supabase: Supabase,
   campaignIds: string[],
-): Promise<Map<string, ReturnType<typeof buildCampaignCounts>>> {
-  const result = new Map<string, ReturnType<typeof buildCampaignCounts>>();
+): Promise<Map<string, ReturnType<typeof buildCampaignCounts> & { outcomes?: CampaignOutcomeCounts }>> {
+  const result = new Map<string, ReturnType<typeof buildCampaignCounts> & { outcomes?: CampaignOutcomeCounts }>();
   if (campaignIds.length === 0) return result;
 
   const [{ data: statusRows, error: statusError }, { data: activeRows, error: activeError }] = await Promise.all([
@@ -175,8 +247,9 @@ async function computeCampaignCountsBulk(
     activeByCampaign.set(row.campaign_id, Number(row.count));
   }
 
+  const outcomesByCampaign = await computeOutcomeCounts(supabase, campaignIds);
   for (const id of campaignIds) {
-    result.set(id, buildCampaignCounts(statusByCampaign.get(id) ?? {}, activeByCampaign.get(id) ?? 0));
+    result.set(id, { ...buildCampaignCounts(statusByCampaign.get(id) ?? {}, activeByCampaign.get(id) ?? 0), outcomes: outcomesByCampaign.get(id) });
   }
   return result;
 }

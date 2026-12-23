@@ -124,14 +124,44 @@ function CampaignCard({ campaign }: { campaign: CampaignWithCounts }): JSX.Eleme
         <div className="h-2 w-full overflow-hidden rounded-full bg-ink-100">
           <div className="h-full rounded-full bg-ink-900" style={{ width: `${progressPct}%` }} />
         </div>
-        <div className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-0.5 text-xs text-ink-500">
+        <div className="mt-1.5 flex justify-between text-xs text-ink-500">
           <span>Called: {called} / {counts.total}</span>
           <span>Remaining: {counts.pending + counts.retry_pending}</span>
-          <span>Connected: {counts.connected + counts.completed}</span>
-          <span>Failed: {counts.failed}</span>
-          <span>DNC: {counts.dnc}</span>
-          <span>Skipped: {counts.skipped}</span>
         </div>
+        {counts.outcomes ? (
+          <>
+            <div className="mt-2 grid grid-cols-3 gap-1.5 text-center">
+              <OutcomeTile label="Connected" value={counts.outcomes.connected} tone="good" />
+              <OutcomeTile label="Link sent" value={counts.outcomes.link_sent} tone="good" />
+              <OutcomeTile label="Needs redial" value={counts.outcomes.needs_redial} tone="warn" />
+            </div>
+            <div className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-0.5 text-xs text-ink-500">
+              <span>Voicemail: {counts.outcomes.voicemail}</span>
+              <span>No answer: {counts.outcomes.no_answer}</span>
+              <span>Hung up: {counts.outcomes.hung_up}</span>
+              <span>Disconnected: {counts.outcomes.disconnected}</span>
+              <span>Not interested: {counts.outcomes.not_interested}</span>
+              <span>DNC: {counts.outcomes.dnc}</span>
+            </div>
+            {counts.outcomes.needs_redial > 0 && (
+              <Link to={`/campaigns/${campaign.id}?tab=Leads&leads=${counts.outcomes.waiting_cooldown > 0 ? 'waiting' : 'due'}`} className="mt-1.5 block rounded-md bg-gold-50 px-2 py-1 text-xs text-ink-700 hover:bg-gold-100">
+                Redial: <span className="font-medium">{counts.outcomes.ready_now}</span> ready now
+                {counts.outcomes.waiting_cooldown > 0 && (
+                  <>
+                    , <span className="font-medium">{counts.outcomes.waiting_cooldown}</span> waiting on cooldown
+                    {counts.outcomes.next_due_at && <> (next {new Date(counts.outcomes.next_due_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })})</>}
+                  </>
+                )}{' '}
+                &rarr;
+              </Link>
+            )}
+          </>
+        ) : (
+          <div className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-0.5 text-xs text-ink-500">
+            <span>Connected: {counts.connected + counts.completed}</span>
+            <span>DNC: {counts.dnc}</span>
+          </div>
+        )}
       </div>
 
       <div className="flex items-center justify-between text-xs text-ink-500">
@@ -267,5 +297,14 @@ function CreateCampaignForm({ onClose }: { onClose: () => void }): JSX.Element {
         </div>
       </form>
     </Card>
+  );
+}
+
+function OutcomeTile({ label, value, tone }: { label: string; value: number; tone: 'good' | 'warn' }): JSX.Element {
+  return (
+    <div className={tone === 'good' ? 'rounded-md bg-royal-500/10 px-1 py-1' : 'rounded-md bg-gold-100 px-1 py-1'}>
+      <div className="text-sm font-semibold text-ink-900">{value}</div>
+      <div className="text-[10px] uppercase tracking-wide text-ink-500">{label}</div>
+    </div>
   );
 }

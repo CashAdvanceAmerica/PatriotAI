@@ -166,6 +166,30 @@ export interface CampaignCounts {
   skipped: number;
   dnc: number;
   active_calls: number;
+  /** What actually happened to each lead, from its last call. */
+  outcomes?: CampaignOutcomeCounts;
+}
+
+export interface CampaignOutcomeCounts {
+  /** A real conversation (Call Connected / Transferred). */
+  connected: number;
+  /** Got the apply link email. */
+  link_sent: number;
+  voicemail: number;
+  no_answer: number;
+  hung_up: number;
+  /** Disconnected / not in service. */
+  disconnected: number;
+  not_interested: number;
+  dnc: number;
+  /** Still to be dialed: never called, or a retry. */
+  needs_redial: number;
+  /** ...of which held back by the retry delay / lead cooldown. */
+  waiting_cooldown: number;
+  /** ...of which callable now. */
+  ready_now: number;
+  /** When the next waiting lead comes due. */
+  next_due_at: string | null;
 }
 
 export interface PreflightError {

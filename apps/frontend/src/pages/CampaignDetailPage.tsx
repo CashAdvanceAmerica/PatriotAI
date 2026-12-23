@@ -152,10 +152,22 @@ function OverviewTab({ campaign }: { campaign: CampaignDetail }): JSX.Element {
         <StatTile label="Total leads" value={counts.total} />
         <StatTile label="Called" value={called} />
         <StatTile label="Remaining" value={counts.pending + counts.retry_pending} />
-        <StatTile label="Connected" value={counts.connected + counts.completed} />
+        <StatTile label="Connected" value={counts.outcomes ? counts.outcomes.connected : counts.connected + counts.completed} />
         <StatTile label="Active calls" value={counts.active_calls} />
-        <StatTile label="DNC" value={counts.dnc} />
+        <StatTile label="DNC" value={counts.outcomes ? counts.outcomes.dnc : counts.dnc} />
       </div>
+      {counts.outcomes && (
+        <div className="grid gap-4 sm:grid-cols-4 lg:grid-cols-8">
+          <StatTile label="Link sent" value={counts.outcomes.link_sent} />
+          <StatTile label="Voicemail" value={counts.outcomes.voicemail} />
+          <StatTile label="No answer" value={counts.outcomes.no_answer} />
+          <StatTile label="Hung up" value={counts.outcomes.hung_up} />
+          <StatTile label="Disconnected" value={counts.outcomes.disconnected} />
+          <StatTile label="Not interested" value={counts.outcomes.not_interested} />
+          <StatTile label="Redial: ready" value={counts.outcomes.ready_now} />
+          <StatTile label="Redial: cooldown" value={counts.outcomes.waiting_cooldown} />
+        </div>
+      )}
 
       <Card>
         <h3 className="text-sm font-semibold text-ink-900">Concurrency</h3>
