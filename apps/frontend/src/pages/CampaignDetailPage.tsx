@@ -641,7 +641,7 @@ function CooldownNotice({ campaignId, onShow }: { campaignId: string; onShow: ()
   if (message) return <div className="mb-4"><Alert variant="success">{message}</Alert></div>;
   if (!cooldown || cooldown.waiting === 0) return null;
   async function dialNow() {
-    const r = await resetCooldown.mutateAsync({ id: campaignId, all_matching: true });
+    const r = await resetCooldown.mutateAsync({ id: campaignId, all_matching: true, status: 'waiting' });
     setConfirming(false);
     setMessage(`${r.reset} lead(s) no longer waiting - they will be dialed as soon as a line is free (within calling hours).`);
   }
@@ -788,11 +788,22 @@ function LeadsTab({ campaignId, initialFilter = '' }: { campaignId: string; init
             <option value="dialed">Already dialed</option>
             <option value="waiting">Waiting on cooldown</option>
             <option value="due">Callable now</option>
+            <optgroup label="Last outcome">
+              <option value="outcome:CONNECTED">Connected</option>
+              <option value="outcome:VOICEMAIL">Voicemail</option>
+              <option value="outcome:NO_ANSWER">No answer</option>
+              <option value="outcome:HUNG_UP">Hung up</option>
+              <option value="outcome:DISCONNECTED">Disconnected / not in service</option>
+              <option value="outcome:NOT_INTERESTED">Not interested</option>
+              <option value="outcome:DNC">DNC</option>
+            </optgroup>
+            <optgroup label="Status">
             {['pending', 'queued', 'dialing', 'connected', 'completed', 'retry_pending', 'failed', 'skipped', 'dnc'].map((s) => (
               <option key={s} value={s}>
                 {s}
               </option>
             ))}
+            </optgroup>
           </select>
         </div>
         {canEdit && (
@@ -810,25 +821,30 @@ function LeadsTab({ campaignId, initialFilter = '' }: { campaignId: string; init
                 </>
               ) : (
                 <>
-                  {statusFilter === 'waiting' && (
-                    <Button
-                      disabled={resetCooldown.isPending}
-                      onClick={async () => {
-                        setError(null);
-                        try {
-                          const r = await resetCooldown.mutateAsync(
-                            selection.allMatching ? { id: campaignId, all_matching: true } : { id: campaignId, campaign_lead_ids: Array.from(selection.selected) },
-                          );
-                          selection.clear();
-                          setNotice(`${r.reset} lead(s) reset - they will be dialed as soon as a line is free (within calling hours).`);
-                        } catch (err) {
-                          setError(describeApiError(err, 'Failed to reset the cooldown.'));
-                        }
-                      }}
-                    >
-                      Reset cooldown & dial now
-                    </Button>
-                  )}
+                  <Button
+                    disabled={resetCooldown.isPending}
+                    title="Dial these again right away: clears the cooldown, and puts finished leads back in the queue. Never redials DNC, disconnected, not interested, or leads already sent the apply link."
+                    onClick={async () => {
+                      setError(null);
+                      setNotice(null);
+                      try {
+                        const r = await resetCooldown.mutateAsync(
+                          selection.allMatching
+                            ? { id: campaignId, all_matching: true, status: statusFilter || undefined }
+                            : { id: campaignId, campaign_lead_ids: Array.from(selection.selected) },
+                        );
+                        selection.clear();
+                        const parts = [`${r.reset} lead(s) will be redialed as soon as a line is free (within calling hours).`];
+                        if (r.skipped_excluded) parts.push(`${r.skipped_excluded} skipped (DNC, disconnected, not interested or on a call).`);
+                        if (r.skipped_link_sent) parts.push(`${r.skipped_link_sent} skipped - conversation completed and apply link sent.`);
+                        setNotice(parts.join(' '));
+                      } catch (err) {
+                        setError(describeApiError(err, 'Failed to redial the selected leads.'));
+                      }
+                    }}
+                  >
+                    {resetCooldown.isPending ? 'Resetting...' : 'Reset cooldown & redial'}
+                  </Button>
                   <Button variant="danger" onClick={() => setConfirmingRemove(true)}>
                     <Trash2 className="h-4 w-4" /> Remove selected
                   </Button>

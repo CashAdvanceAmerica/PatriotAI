@@ -221,8 +221,8 @@ export function useCampaignCooldown(id: string | undefined) {
 export function useResetCooldown() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, ...body }: { id: string; campaign_lead_ids?: string[]; all_matching?: boolean }) =>
-      api.post<{ reset: number }>(`/campaigns/${id}/leads/reset-cooldown`, body),
+    mutationFn: ({ id, ...body }: { id: string; campaign_lead_ids?: string[]; all_matching?: boolean; status?: string }) =>
+      api.post<{ reset: number; skipped_excluded: number; skipped_link_sent: number }>(`/campaigns/${id}/leads/reset-cooldown`, body),
     onSuccess: (_d, v) => invalidate(queryClient, v.id),
   });
 }

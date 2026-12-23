@@ -69,6 +69,13 @@ function applyCampaignLeadStatusFilter<B>(builder: B, status: string): B {
   // lead cooldown; "due": still to be dialed and callable now.
   if (status === 'waiting') return b.in('status', ['pending', 'retry_pending']).gt('next_eligible_at', new Date().toISOString());
   if (status === 'due') return b.in('status', ['pending', 'retry_pending']).or(`next_eligible_at.is.null,next_eligible_at.lte.${new Date().toISOString()}`);
+  // "outcome:VOICEMAIL" etc. - by the lead's last outcome in this campaign.
+  if (status.startsWith('outcome:')) {
+    const code = status.slice('outcome:'.length).toUpperCase();
+    if (code === 'CONNECTED') return b.in('final_disposition', ['CALL_CONNECTED', 'TRANSFERRED', 'CALL_DISCONNECTED_IN_TRANSFER', 'APPLY_LINK_SENT']);
+    if (code === 'DISCONNECTED') return b.in('final_disposition', ['DISCONNECTED', 'NOT_IN_SERVICE']);
+    return b.eq('final_disposition', code);
+  }
   if (status === 'fresh') return b.eq('attempt_count', 0);
   if (status === 'dialed') return b.gt('attempt_count', 0);
   return b.eq('status', status);
@@ -931,32 +938,63 @@ export async function campaignRoutes(app: FastifyInstance): Promise<void> {
     return ok({ waiting: waiting.count ?? 0, due_now: due.count ?? 0, next_due_at: (next.data?.next_eligible_at as string | undefined) ?? null });
   });
 
-  // POST /api/v1/campaigns/:id/leads/reset-cooldown - makes leads that are
-  // waiting on the retry delay / lead cooldown callable right away. Their
-  // attempts and last outcome stay as they are.
+  // POST /api/v1/campaigns/:id/leads/reset-cooldown - redial the ticked
+  // leads, or every lead matching the Leads tab filter, right away:
+  // - still to be dialed (pending / retry pending): the retry delay / lead
+  //   cooldown is cleared;
+  // - already finished (completed / failed / skipped): put back in the queue
+  //   as fresh (attempts 0); their last outcome stays on record.
+  // Never redialed: DNC, Disconnected / Not in Service, Not Interested, a
+  // lead that completed the call and was sent the apply link, or a lead on
+  // a call right now.
   app.post('/:id/leads/reset-cooldown', { preHandler: requirePermission('campaigns.edit') }, async (req) => {
     const { id } = req.params as { id: string };
     uuidSchema.parse(id);
-    const body = (req.body ?? {}) as { campaign_lead_ids?: string[]; all_matching?: boolean };
+    const body = (req.body ?? {}) as { campaign_lead_ids?: string[]; all_matching?: boolean; status?: string };
     const ids = Array.isArray(body.campaign_lead_ids) ? body.campaign_lead_ids.filter((x) => typeof x === 'string') : [];
-    if (!body.all_matching && ids.length === 0) throw new ValidationError('Choose leads, or all leads waiting on cooldown.');
+    if (!body.all_matching && ids.length === 0) throw new ValidationError('Choose leads to redial.');
     ids.forEach((x) => uuidSchema.parse(x));
+    const status = typeof body.status === 'string' && body.status.trim() ? body.status.trim().slice(0, 60) : undefined;
     const supabase = getSupabaseAdmin();
     const orgId = req.user!.organizationId;
     await getOwnedCampaign(supabase, id, orgId);
-    const now = new Date().toISOString();
+
+    const scoped = await loadScopedCampaignLeads(supabase, id, body.all_matching ? { status } : { campaign_lead_ids: ids });
+    const { data: sent, error: sentError } = await supabase.from('apply_link_emails').select('lead_id').eq('organization_id', orgId).eq('status', 'sent');
+    if (sentError) throw sentError;
+    const linkSent = new Set(((sent ?? []) as { lead_id: string }[]).map((r) => r.lead_id));
+    const NEVER = new Set(['DNC', 'DISCONNECTED', 'NOT_IN_SERVICE', 'NOT_INTERESTED']);
+    const IN_FLIGHT = new Set(['queued', 'dialing', 'ringing', 'connected', 'in_progress', 'transferring']);
+
+    const clearWait: string[] = [];
+    const requeue: string[] = [];
+    let skipped = 0;
+    let skippedLinkSent = 0;
+    for (const r of scoped) {
+      if (r.status === 'dnc' || IN_FLIGHT.has(r.status) || NEVER.has((r.final_disposition ?? '').toUpperCase())) skipped += 1;
+      else if (linkSent.has(r.lead_id)) skippedLinkSent += 1;
+      else if (r.status === 'pending' || r.status === 'retry_pending') clearWait.push(r.id);
+      else requeue.push(r.id);
+    }
     let reset = 0;
-    const run = async (batch?: string[]) => {
-      let q = supabase.from('campaign_leads').update({ next_eligible_at: null }).eq('campaign_id', id).in('status', ['pending', 'retry_pending']).gt('next_eligible_at', now);
-      if (batch) q = q.in('id', batch);
-      const { data, error } = await q.select('id');
+    for (const batch of chunkArray(clearWait, ID_QUERY_BATCH_SIZE)) {
+      const { data, error } = await supabase.from('campaign_leads').update({ next_eligible_at: null }).eq('campaign_id', id).in('id', batch).in('status', ['pending', 'retry_pending']).select('id');
       if (error) throw error;
       reset += (data ?? []).length;
-    };
-    if (body.all_matching) await run();
-    else for (const batch of chunkArray(ids, ID_QUERY_BATCH_SIZE)) await run(batch);
-    await writeAuditLog({ organizationId: orgId, userId: req.user!.id, action: AUDIT_ACTIONS.CAMPAIGN_UPDATED, entityType: 'campaign', entityId: id, newValue: { cooldown_reset: reset }, ipAddress: req.ip });
-    return ok({ reset });
+    }
+    for (const batch of chunkArray(requeue, ID_QUERY_BATCH_SIZE)) {
+      const { data, error } = await supabase
+        .from('campaign_leads')
+        .update({ status: 'pending', attempt_count: 0, next_eligible_at: null })
+        .eq('campaign_id', id)
+        .in('id', batch)
+        .in('status', ['completed', 'failed', 'skipped'])
+        .select('id');
+      if (error) throw error;
+      reset += (data ?? []).length;
+    }
+    await writeAuditLog({ organizationId: orgId, userId: req.user!.id, action: AUDIT_ACTIONS.CAMPAIGN_UPDATED, entityType: 'campaign', entityId: id, newValue: { redial: reset, filter: status ?? null }, ipAddress: req.ip });
+    return ok({ reset, skipped_excluded: skipped, skipped_link_sent: skippedLinkSent });
   });
 
   // POST /api/v1/campaigns/:id/leads/remove - detach lead(s) from this
