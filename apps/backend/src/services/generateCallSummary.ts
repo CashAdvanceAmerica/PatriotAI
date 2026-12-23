@@ -35,10 +35,12 @@ const SUMMARY_SYSTEM_PROMPT = `You analyze a phone call transcript between an AI
   "questions": ["question the caller asked, if any", "..."],
   "next_action": "a short recommended next action, or null",
   "outcome": "a short label for how the call ended, or null",
-  "customer_email": "the email address the caller gave for themselves, or null"
+  "customer_email": "the email address the caller gave for themselves, or null",
+  "script_completed": true or false
 }
 key_points, objections and questions must always be arrays (use [] when there are none). Base everything strictly on the transcript - never invent details that are not in it.
-For customer_email: the transcript is speech-to-text, so rebuild the address from what the caller spelled out ("at" = @, "dot" = ., digits as digits, lowercase, no spaces). Use the caller's own spelling and their latest correction over the agent's read-backs (e.g. "there's no dot, it's all together" means no dot). Give null if the caller gave no email or it is too unclear to rebuild with confidence.`;
+For customer_email: the transcript is speech-to-text, so rebuild the address from what the caller spelled out ("at" = @, "dot" = ., digits as digits, lowercase, no spaces). Use the caller's own spelling and their latest correction over the agent's read-backs (e.g. "there's no dot, it's all together" means no dot). Give null if the caller gave no email or it is too unclear to rebuild with confidence.
+For script_completed: true ONLY when a real person (not a voicemail, call screener, phone menu or recording) had a genuine conversation with the agent, went through the offer, did not decline, and the agent reached the final step of telling them the application link will be sent. false for anything else - wrong numbers, "who is this?" then a hang-up, "not interested", silence, screeners, voicemails, or a call that ended before that step.`;
 
 export interface ParsedCallSummary {
   summary: string;
@@ -49,6 +51,8 @@ export interface ParsedCallSummary {
   next_action: string | null;
   outcome: string | null;
   customer_email: string | null;
+  /** The caller went through the script to the application-link step. */
+  script_completed: boolean;
 }
 
 /** Extracts and validates the structured summary from a raw LLM text
@@ -85,6 +89,7 @@ export function parseSummaryResponse(raw: string): ParsedCallSummary {
     next_action: toNullableString(parsed.next_action),
     outcome: toNullableString(parsed.outcome),
     customer_email: toEmail(parsed.customer_email),
+    script_completed: parsed.script_completed === true,
   };
 }
 
@@ -149,35 +154,56 @@ export async function generateCallSummary(callId: string): Promise<CallSummary |
   }
 
   const summary = await upsertSummary(supabase, callId, transcript.organization_id, parsed, model);
-  if (parsed.customer_email) {
-    await useEmailFromCall(supabase, callId, parsed.customer_email).catch((err) => {
-      // eslint-disable-next-line no-console
-      console.error('apply email from transcript failed for call', callId, err);
-    });
-  }
+  await applyEmailAfterCall(supabase, callId, parsed).catch((err) => {
+    // eslint-disable-next-line no-console
+    console.error('apply email after call failed for call', callId, err);
+  });
   return summary;
 }
 
-/** The caller gave an email on the call: if their lead has none yet, save
- * it, then send the apply email (sendApplyLinkEmailForCall decides whether
- * the call qualifies and sends at most once per lead). An email already on
- * the lead is never overwritten. */
-async function useEmailFromCall(supabase: Supabase, callId: string, email: string): Promise<void> {
+/** The agent's own words that mean the script reached the application step
+ * ("the secure application link will be sent to your email"). */
+const APPLY_STEP = /\b(application|apply|applying) link\b|\blink (to|for) (apply|the application|your application)\b|\bsend (you )?(the |a |an |your )?(secure )?(application|apply|link)\b|\b(link|application)\b.{0,60}\b(sent|send|email(ed)?) (to )?(you|your email|that email|that address)\b|\bsent to (your|that) email\b/i;
+
+export function reachedApplyStep(aiLines: string[]): boolean {
+  return aiLines.some((l) => APPLY_STEP.test(l));
+}
+
+/** The apply email is sent only once the script was completed: the summary
+ * says the caller went through the conversation and agreed to the next step,
+ * and the agent actually reached the application-link step. Short calls,
+ * screeners, voicemails and "not interested" calls were getting it whenever
+ * they were marked Call Connected (53 of 55 sent by 23 Dec). An email the
+ * caller gave is saved to a lead that has none either way; an email already
+ * on the lead is never overwritten. */
+async function applyEmailAfterCall(supabase: Supabase, callId: string, parsed: ParsedCallSummary): Promise<void> {
   const { data: call } = await supabase.from('calls').select('id, organization_id, lead_id').eq('id', callId).maybeSingle();
   if (!call?.lead_id) return;
-  const { data: lead } = await supabase.from('leads').select('id, email, custom_fields').eq('id', call.lead_id).maybeSingle();
-  if (!lead || (lead.email as string | null)?.trim()) return;
-  const { error } = await supabase
-    .from('leads')
-    .update({ email, custom_fields: { ...((lead.custom_fields as Record<string, unknown>) ?? {}), email_source: 'call_transcript', email_source_call_id: callId } })
-    .eq('id', lead.id)
-    // Only while still empty (imports store a missing email as '').
-    .or('email.is.null,email.eq.');
-  if (error) throw error;
+
+  if (parsed.customer_email) {
+    const { data: lead } = await supabase.from('leads').select('id, email, custom_fields').eq('id', call.lead_id).maybeSingle();
+    if (lead && !(lead.email as string | null)?.trim()) {
+      const { error } = await supabase
+        .from('leads')
+        .update({ email: parsed.customer_email, custom_fields: { ...((lead.custom_fields as Record<string, unknown>) ?? {}), email_source: 'call_transcript', email_source_call_id: callId } })
+        .eq('id', lead.id)
+        // Only while still empty (imports store a missing email as '').
+        .or('email.is.null,email.eq.');
+      if (error) throw error;
+    }
+  }
+
+  const { data: aiSegments } = await supabase.from('call_transcript_segments').select('text').eq('call_id', callId).eq('speaker', 'ai');
+  const reached = reachedApplyStep(((aiSegments ?? []) as Array<{ text: string }>).map((s) => s.text ?? ''));
+  if (!parsed.script_completed || !reached) {
+    // eslint-disable-next-line no-console
+    console.log(`apply link email for call ${callId}: script_not_completed (summary=${parsed.script_completed}, apply_step=${reached})`);
+    return;
+  }
 
   const { data: assigned } = await supabase.from('call_dispositions').select('dispositions(code)').eq('call_id', callId).maybeSingle();
   const code = ((assigned as { dispositions?: { code?: string } | null } | null)?.dispositions?.code ?? null) as string | null;
   const outcome = await sendApplyLinkEmailForCall(supabase, { id: call.id, organization_id: call.organization_id, lead_id: call.lead_id }, code);
   // eslint-disable-next-line no-console
-  console.log(`apply link email (email from transcript) for call ${callId}: ${outcome}`);
+  console.log(`apply link email for call ${callId}: ${outcome}`);
 }
