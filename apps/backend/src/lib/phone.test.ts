@@ -62,3 +62,17 @@ describe('normalizePhoneNumber', () => {
     expect(result).not.toHaveProperty('e164');
   });
 });
+
+describe('pasted numbers with hidden characters', () => {
+  it('accepts numbers copied from WhatsApp, web pages and spreadsheets', () => {
+    for (const v of ['\u202a+1 (856) 369-7859\u202c', '+1\u00a0856\u00a0369\u00a07859', '856\u2013369\u20137859', '\uff0b\uff11 \uff18\uff15\uff16 \uff13\uff16\uff19 \uff17\uff18\uff15\uff19', 'tel:+18563697859', '\u200e8563697859']) {
+      const r = normalizePhoneNumber(v);
+      expect(r.valid && r.e164).toBe('+18563697859');
+    }
+  });
+  it('still rejects letters, naming them', () => {
+    const r = normalizePhoneNumber('856 369 7859 ext 2');
+    expect(r.valid).toBe(false);
+    expect(!r.valid && r.reason).toContain('"e"');
+  });
+});

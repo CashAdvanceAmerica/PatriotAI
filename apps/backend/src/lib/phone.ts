@@ -42,9 +42,27 @@ export type PhoneNormalizationResult = NormalizedPhone | InvalidPhone;
  * "4845551234" is treated as a US number, not silently accepted as some
  * other country's number.
  */
+/**
+ * Removes what copy-paste adds to a number without the user seeing it:
+ * invisible direction/format marks (WhatsApp, Windows, web pages add
+ * U+202A..U+202E, U+200E/F, U+2066..U+2069, zero-width spaces), non-
+ * breaking and other Unicode spaces, Unicode dashes and full-width digits,
+ * a "tel:" prefix, and a trailing extension label is left to fail as before.
+ */
+export function cleanPhoneInput(input: string): string {
+  return input
+    .normalize('NFKC') // full-width digits/plus/parentheses -> ASCII
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF\u00AD]/g, '')
+    .replace(/[\u00A0\u1680\u2000-\u200A\u202F\u205F\u3000\t]/g, ' ')
+    .replace(/[\u2010-\u2015\u2212\uFE63\uFF0D]/g, '-')
+    .replace(/^\s*tel:\s*/i, '')
+    .replace(/[\/_]/g, ' ')
+    .trim();
+}
+
 export function normalizePhoneNumber(input: string): PhoneNormalizationResult {
   const original = input;
-  const trimmed = (input ?? '').trim();
+  const trimmed = cleanPhoneInput(input ?? '');
 
   if (!trimmed) {
     return { valid: false, original, reason: 'Phone number is empty.' };
@@ -53,7 +71,9 @@ export function normalizePhoneNumber(input: string): PhoneNormalizationResult {
   // Reject obviously non-phone input early (letters, etc.) - libphonenumber
   // will sometimes still "parse" garbage down to nothing useful.
   if (!/^[+()\-.\s\d]+$/.test(trimmed)) {
-    return { valid: false, original, reason: 'Phone number contains invalid characters.' };
+    const bad = Array.from(new Set(trimmed.replace(/[+()\-.\s\d]/g, '').split(''))).slice(0, 5);
+    const shown = bad.map((c) => (/[\x21-\x7e]/.test(c) ? `"${c}"` : `U+${c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}`)).join(', ');
+    return { valid: false, original, reason: `Phone number contains invalid characters (${shown}). Use digits only, e.g. +1 856 369 7859.` };
   }
 
   const digitCount = trimmed.replace(/\D/g, '').length;
