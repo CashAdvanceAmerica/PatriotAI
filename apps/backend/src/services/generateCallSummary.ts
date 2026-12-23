@@ -193,7 +193,9 @@ export async function applyEmailAfterCall(supabase: Supabase, callId: string, pa
 
   const { data: aiSegments } = await supabase.from('call_transcript_segments').select('text').eq('call_id', callId).eq('speaker', 'ai');
   const reached = reachedApplyStep(((aiSegments ?? []) as Array<{ text: string }>).map((s) => s.text ?? ''));
-  const completed = parsed.script_completed && reached;
+  const { data: assigned } = await supabase.from('call_dispositions').select('dispositions(code)').eq('call_id', callId).maybeSingle();
+  const code = ((assigned as { dispositions?: { code?: string } | null } | null)?.dispositions?.code ?? null) as string | null;
+  const completed = parsed.script_completed && reached && !isNoConversationOutcome(code);
 
   let leadId = call.lead_id as string | null;
   if (!leadId && completed && call.direction === 'inbound') {
@@ -221,7 +223,7 @@ export async function applyEmailAfterCall(supabase: Supabase, callId: string, pa
 
   if (!completed) {
     // eslint-disable-next-line no-console
-    console.log(`apply link email for call ${callId}: script_not_completed (summary=${parsed.script_completed}, apply_step=${reached})`);
+    console.log(`apply link email for call ${callId}: script_not_completed (summary=${parsed.script_completed}, apply_step=${reached}, disposition=${code})`);
     return;
   }
 
@@ -230,6 +232,16 @@ export async function applyEmailAfterCall(supabase: Supabase, callId: string, pa
   });
   // eslint-disable-next-line no-console
   console.log(`apply link email for call ${callId} (${call.direction}): ${outcome}`);
+}
+
+/** Outcomes that are never a completed conversation, whatever the summary
+ * says: a voicemail, no answer, a hang-up, "not interested", DNC, a dead
+ * number or a wrong number never gets the apply email. */
+export function isNoConversationOutcome(code: string | null): boolean {
+  if (!code) return false;
+  const c = code.toUpperCase();
+  if (['VOICEMAIL', 'ANSWERING_MACHINE', 'NO_ANSWER', 'HUNG_UP', 'DNC', 'DISCONNECTED', 'NOT_IN_SERVICE', 'BUSY', 'FAILED'].includes(c)) return true;
+  return /NOT_INTERESTED|WRONG_NUMBER|DO_NOT_CALL|DECLINED/.test(c);
 }
 
 /** Finds (by phone number) or creates the lead for an inbound caller who

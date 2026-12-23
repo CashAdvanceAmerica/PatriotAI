@@ -181,6 +181,18 @@ describe('apply email right after a completed script (inbound and outbound)', ()
     expect(sendMail).not.toHaveBeenCalled();
   });
 
+  it('never sends on a voicemail, no answer, hang-up, not interested or DNC outcome', async () => {
+    tables.dispositions = [];
+    for (const code of ['VOICEMAIL', 'NO_ANSWER', 'HUNG_UP', 'NOT_INTERESTED', 'DNC']) {
+      tables.call_dispositions = [{ call_id: 'call-1', dispositions: { code } }];
+      await applyEmailAfterCall(fakeSupabase(tables), 'call-1', parsed());
+    }
+    expect(sendMail).not.toHaveBeenCalled();
+    tables.call_dispositions = [{ call_id: 'call-1', dispositions: { code: 'CALL_CONNECTED' } }];
+    await applyEmailAfterCall(fakeSupabase(tables), 'call-1', parsed());
+    expect(sendMail).toHaveBeenCalledTimes(1);
+  });
+
   it('uses the email the caller confirmed on the call, keeping the old one', async () => {
     await applyEmailAfterCall(fakeSupabase(tables), 'call-1', parsed({ customer_email: 'sam.new@gmail.com' }));
     expect(tables.leads[0].email).toBe('sam.new@gmail.com');
